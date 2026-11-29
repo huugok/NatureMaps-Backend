@@ -26,8 +26,11 @@ y no realiza la descarga de teselas.
 
 `npm run test:routes:offline` valida el contrato HTTP con PGlite y datos de
 prueba, sin credenciales ni llamadas a APIs públicas.
-`npm run dev:route-offline` inicia en el puerto 3000 una demostración con una
-ruta, paradas, fichas y una imagen ficticias en una base en memoria.
+`npm run dev:route-offline` inicia en el puerto 3000 una demostración con dos
+rutas de cuatro paradas, fichas y una imagen ficticias en una base en memoria.
+Descarga solo «Ruta local de prueba»; deja «Ruta local sin descargar» para
+comprobar el aviso de indisponibilidad sin conexión. Las dos paradas culturales
+de cada recorrido tienen descripción e imagen para comprobar sus fichas.
 Permite probar el frontend sin una base de datos remota; las teselas requieren
 conexión durante la descarga.
 
