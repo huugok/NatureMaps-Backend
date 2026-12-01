@@ -1,11 +1,11 @@
 {
-  "generadoEn": "2026-12-01T14:53:12.285Z",
-  "origen": "Neon / Lakebase Postgres",
+  "generadoEn": "2026-12-01T23:35:35.390Z",
+  "origen": "Snapshot local + im?genes representativas de Wikimedia Commons",
   "servidor": "18.7 (3190d2f)",
   "filasPorTabla": {
     "species_flowering_periods": 216,
     "species": 370,
-    "species_enrichments": 70,
+    "species_enrichments": 370,
     "poi_profiles": 152,
     "data_sources": 4,
     "routes": 13,
@@ -19,6 +19,6 @@
     "plant_locations": 145706,
     "plant_names": 289030
   },
-  "bytes": 48594774,
-  "sha256": "c9b49f664bba4d78223f108371d83ba799b1752b2aed2491f27779ada34a0194"
+  "bytes": 66761210,
+  "sha256": "59487bf7005084aeaaed8358652dd36bb98deb2a1be61f334c533db1dff4b076"
 }
