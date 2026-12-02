@@ -1,6 +1,6 @@
 import type { Request, Response } from 'express'
 import { integer, sendError } from './params.js'
-import { deleteRoute, getRoute, listRoutes, updateRoute } from '../services/routeCatalog.js'
+import { canEditRoute, deleteRoute, getRoute, listRoutes, updateRoute } from '../services/routeCatalog.js'
 
 // Catálogo de rutas botánico-culturales predefinidas. Sin parámetros: el
 // catálogo se genera una vez y se lee tal cual (los GET abren en navegador).
@@ -24,6 +24,9 @@ export async function routeDetail(req: Request, res: Response) {
 export async function routeUpdate(req: Request, res: Response) {
   try {
     const id = integer(req.params.id, 0, 1, 2_147_483_647, 'id')
+    const existing = await getRoute(id)
+    if (!existing) { res.status(404).json({ error: 'Ruta no encontrada' }); return }
+    if (!canEditRoute(existing.origin)) { res.status(403).json({ error: 'Solo se pueden editar rutas del usuario' }); return }
     const { name, theme, description, stops } = req.body ?? {}
     if (typeof name !== 'string' || !name.trim()) {
       res.status(400).json({ error: 'El nombre es obligatorio' }); return
@@ -44,6 +47,9 @@ export async function routeUpdate(req: Request, res: Response) {
 export async function routeRemove(req: Request, res: Response) {
   try {
     const id = integer(req.params.id, 0, 1, 2_147_483_647, 'id')
+    const existing = await getRoute(id)
+    if (!existing) { res.status(404).json({ error: 'Ruta no encontrada' }); return }
+    if (!canEditRoute(existing.origin)) { res.status(403).json({ error: 'Solo se pueden borrar rutas del usuario' }); return }
     const removed = await deleteRoute(id)
     if (!removed) { res.status(404).json({ error: 'Ruta no encontrada' }); return }
     res.status(204).end()

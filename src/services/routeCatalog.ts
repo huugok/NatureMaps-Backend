@@ -122,3 +122,9 @@ export async function deleteRoute(id: number): Promise<boolean> {
   const result = await db.execute<{ id: number }>(sql`delete from routes where id = ${id} returning id`)
   return result.rows.length > 0
 }
+
+/** Usuarios hardcodeados hasta que exista login. */
+export const USER_IDS = { admin: 0, catalog: 1, current: 2 } as const;
+
+/** Solo las rutas creadas por el usuario se pueden editar o borrar. */
+export function canEditRoute(origin: string): boolean { return origin === 'Usuario'; }

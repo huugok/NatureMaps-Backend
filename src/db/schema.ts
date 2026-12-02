@@ -250,7 +250,7 @@ export const routes = pgTable('routes', {
   check('routes_length_category_check', sql`${table.lengthCategory} in ('corta', 'media', 'larga')`),
   check('routes_text_check', sql`length(trim(${table.name})) > 0 and length(trim(${table.description})) > 0`),
   check('routes_values_check', sql`${table.distanceMeters} > 0 and ${table.durationSeconds} > 0`),
-  check('routes_origin_check', sql`${table.origin} in ('Predeterminado', 'Administración')`),
+  check('routes_origin_check', sql`${table.origin} in ('Predeterminado', 'Administración', 'Usuario')`),
   check('routes_json_check', sql`jsonb_typeof(${table.stops}) = 'array' and jsonb_typeof(${table.path}) = 'array' and jsonb_array_length(${table.path}) >= 2`),
   check('routes_coordinates_check', sql`${table.startLatitude} between -90 and 90 and ${table.startLongitude} between -180 and 180`),
 ])
