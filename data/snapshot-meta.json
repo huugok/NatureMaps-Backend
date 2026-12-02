@@ -1,9 +1,9 @@
 {
-  "generadoEn": "2026-12-01T23:35:35.390Z",
-  "origen": "Snapshot local + im?genes representativas de Wikimedia Commons",
+  "generadoEn": "2026-12-02T20:24:03.563Z",
+  "origen": "Neon + data/species_enrichments_snapshot.sql + data/species_flowering_periods_snapshot.sql",
   "servidor": "18.7 (3190d2f)",
   "filasPorTabla": {
-    "species_flowering_periods": 216,
+    "species_flowering_periods": 1065,
     "species": 370,
     "species_enrichments": 370,
     "poi_profiles": 152,
@@ -19,6 +19,6 @@
     "plant_locations": 145706,
     "plant_names": 289030
   },
-  "bytes": 66761210,
-  "sha256": "59487bf7005084aeaaed8358652dd36bb98deb2a1be61f334c533db1dff4b076"
+  "bytes": 65906514,
+  "sha256": "121ed9376b9e491cceac129f44a640391b1dfeeb98ca43eb2917325fea62a387"
 }
