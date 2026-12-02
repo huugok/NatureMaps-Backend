@@ -1,5 +1,7 @@
 # Nature MAPS — Backend
 
+API Express + TypeScript, PostgreSQL (Neon o local) y Drizzle ORM para un catálogo botánico de Valencia.
+
 ## Servicios de mapas
 
 La precarga offline de rutas y parques con la fuente actual incumple el §4 de
@@ -39,7 +41,6 @@ En el frontend, ejecuta build y preview, descarga la ruta de prueba y espera
 recorrido, fichas e imagen. Las instrucciones y la prueba automatizada de
 navegador están en el README del frontend.
 
-API Express + TypeScript, PostgreSQL (Neon) y Drizzle ORM para un catálogo botánico de Valencia.
 Guarda plantas con especie, nombres por idioma, coordenadas e identificador; importa inventario
 municipal y conserva el enriquecimiento Wikipedia y la identificación Pl@ntNet.
 
@@ -66,7 +67,10 @@ del inventario. Son líneas previstas, no integraciones ya disponibles ni fechas
 npm.cmd install
 ```
 
-Copia `.env.example` a `.env` y completa `DATABASE_URL` localmente desde **Connect** de Neon.
+Configura `DATABASE_URL` en `.env` con una conexión de Neon o PostgreSQL local. Para local puedes
+usar, por ejemplo, `postgresql://usuario:contraseña@localhost:5433/nature_maps`; crea antes esa base
+y asegúrate de que PostgreSQL escucha en el puerto indicado. El backend elige el driver según el
+host y `db:migrate` crea/aplica las tablas pendientes.
 `PORT` es opcional (3000 por defecto). `VALHALLA_URL` (motor de rutas para generar el catálogo;
 demo FOSSGIS por defecto) solo la usa `db:seed:routes`, no la API en marcha. No publiques `.env`.
 En PowerShell usa `npm.cmd` si la política bloquea `npm.ps1`.
@@ -77,9 +81,32 @@ En PowerShell usa `npm.cmd` si la política bloquea `npm.ps1`.
 node docs/check-db.mjs
 ```
 
-Carga `.env` y ejecuta `SELECT 1 AS ok, current_database() AS database`. No requiere servidor ni
-tablas y no modifica datos. Devuelve la base conectada; ante fallo termina con código 1 y un
-mensaje sin credenciales. Tiempo de espera máximo: 20 segundos.
+Carga `.env` y ejecuta `SELECT 1 AS ok, current_database() AS database`. Requiere que la base
+esté en marcha, no requiere tablas y no modifica datos. Devuelve la base conectada; ante fallo
+termina con código 1 y un mensaje sin credenciales. Tiempo de espera máximo: 20 segundos.
+
+## Trabajar sin red: snapshot local de PGlite
+
+`data/` contiene una copia completa de la base de Neon en un `dataDir` de **PGlite**
+(PostgreSQL embebido en WASM), comprimido y versionado en el repositorio. Sirve para desarrollar y
+probar contra datos reales sin depender del ancho de banda ni de la disponibilidad del proveedor.
+No sustituye a Neon en producción: es una fotografía de los datos en la fecha indicada en
+`data/snapshot-meta.json`.
+
+```powershell
+npm.cmd run dev:snapshot        # backend con los datos del snapshot, sin consultar Neon
+npm.cmd run db:snapshot:check   # comprueba recuentos, jsonb y endpoints principales
+npm.cmd run db:snapshot         # regenera el snapshot desde Neon (necesita pg_dump y DATABASE_URL)
+```
+
+`dev:snapshot` carga el archivo en una base en memoria y desvía el driver de Neon a PGlite, igual
+que hacen los tests. Cualquier escritura se pierde al cerrar el proceso. Para datos sintéticos o
+importaciones frescas del geoportal sigue estando `npm run dev:local`.
+
+El generador usa la conexión directa de Neon (sin `-pooler`), aplica las migraciones de
+`drizzle/`, vuelca solo los datos, verifica el número de filas tabla por tabla contra Neon y
+después escribe `data/naturemaps-pglite.tar.gz` junto a su metadato (fecha, filas, tamaño y
+SHA-256). Detalles en [data/README.md](data/README.md).
 
 ## Modelo y migración actual
 
