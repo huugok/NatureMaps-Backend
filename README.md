@@ -1,6 +1,46 @@
 # Nature MAPS — Backend
 
-API Express + TypeScript, PostgreSQL (Neon) y Drizzle ORM para un catálogo botánico de Valencia.
+API Express + TypeScript, PostgreSQL (Neon o local) y Drizzle ORM para un catálogo botánico de Valencia.
+
+## Servicios de mapas
+
+La precarga offline de rutas y parques con la fuente actual incumple el §4 de
+la política del servidor OSM. El [documento de problemas y alternativas](https://github.com/huugok/NatureMaps-Frontend/blob/feat/descarga-ruta-offline/docs/map-services-policy.md)
+detalla los puntos aplicables, la evidencia en el código y las propuestas con
+Geoapify Map Tiles y Geocoding API. El cambio de proveedor queda pendiente.
+
+## Descarga de rutas sin conexión
+
+`GET /routes/:id/offline?lang=es|va|en` devuelve un paquete de lectura
+(`schemaVersion: 3`) con geometría, paradas, fichas de plantas y POIs,
+imágenes referenciadas con sus créditos y una revisión del contenido.
+El idioma valenciano `va` se resuelve como `ca`; los textos disponibles
+conservan su idioma y procedencia. Si una planta o POI referenciado ya no
+existe, responde 409. Las paradas patrocinadas conservan el nombre comercial
+y la ubicación básica que proporciona el catálogo de rutas.
+
+El frontend descarga las imágenes y las teselas directamente de sus fuentes.
+Guarda recorrido, fichas e imágenes en IndexedDB y el mapa en Cache API,
+con progreso, cancelación y eliminación. El backend reúne los datos del catálogo
+y no realiza la descarga de teselas.
+
+### Comprobación local
+
+`npm run test:routes:offline` valida el contrato HTTP con PGlite y datos de
+prueba, sin credenciales ni llamadas a APIs públicas.
+`npm run dev:route-offline` inicia en el puerto 3000 una demostración con dos
+rutas de cuatro paradas, fichas y una imagen ficticias en una base en memoria.
+Descarga solo «Ruta local de prueba»; deja «Ruta local sin descargar» para
+comprobar el aviso de indisponibilidad sin conexión. Las dos paradas culturales
+de cada recorrido tienen descripción e imagen para comprobar sus fichas.
+Permite probar el frontend sin una base de datos remota; las teselas requieren
+conexión durante la descarga.
+
+En el frontend, ejecuta build y preview, descarga la ruta de prueba y espera
+«Disponible sin conexión». Desactiva la red y recarga para comprobar mapa,
+recorrido, fichas e imagen. Las instrucciones y la prueba automatizada de
+navegador están en el README del frontend.
+
 Guarda plantas con especie, nombres por idioma, coordenadas e identificador; importa inventario
 municipal y conserva el enriquecimiento Wikipedia y la identificación Pl@ntNet.
 
@@ -27,7 +67,10 @@ del inventario. Son líneas previstas, no integraciones ya disponibles ni fechas
 npm.cmd install
 ```
 
-Copia `.env.example` a `.env` y completa `DATABASE_URL` localmente desde **Connect** de Neon.
+Configura `DATABASE_URL` en `.env` con una conexión de Neon o PostgreSQL local. Para local puedes
+usar, por ejemplo, `postgresql://usuario:contraseña@localhost:5433/nature_maps`; crea antes esa base
+y asegúrate de que PostgreSQL escucha en el puerto indicado. El backend elige el driver según el
+host y `db:migrate` crea/aplica las tablas pendientes.
 `PORT` es opcional (3000 por defecto). `VALHALLA_URL` (motor de rutas para generar el catálogo;
 demo FOSSGIS por defecto) solo la usa `db:seed:routes`, no la API en marcha. No publiques `.env`.
 En PowerShell usa `npm.cmd` si la política bloquea `npm.ps1`.
@@ -38,9 +81,9 @@ En PowerShell usa `npm.cmd` si la política bloquea `npm.ps1`.
 node docs/check-db.mjs
 ```
 
-Carga `.env` y ejecuta `SELECT 1 AS ok, current_database() AS database`. No requiere servidor ni
-tablas y no modifica datos. Devuelve la base conectada; ante fallo termina con código 1 y un
-mensaje sin credenciales. Tiempo de espera máximo: 20 segundos.
+Carga `.env` y ejecuta `SELECT 1 AS ok, current_database() AS database`. Requiere que la base
+esté en marcha, no requiere tablas y no modifica datos. Devuelve la base conectada; ante fallo
+termina con código 1 y un mensaje sin credenciales. Tiempo de espera máximo: 20 segundos.
 
 ## Trabajar sin red: snapshot local de PGlite
 

@@ -2,3 +2,7 @@ node_modules
 dist
 .env
 *.log
+
+.env.neon.bak
+*.pmtiles
+public/maps/
