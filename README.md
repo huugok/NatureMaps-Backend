@@ -1,6 +1,46 @@
 # Nature MAPS — Backend
 
 API Express + TypeScript, PostgreSQL (Neon o local) y Drizzle ORM para un catálogo botánico de Valencia.
+
+## Servicios de mapas
+
+La precarga offline de rutas y parques con la fuente actual incumple el §4 de
+la política del servidor OSM. El [documento de problemas y alternativas](https://github.com/huugok/NatureMaps-Frontend/blob/feat/descarga-ruta-offline/docs/map-services-policy.md)
+detalla los puntos aplicables, la evidencia en el código y las propuestas con
+Geoapify Map Tiles y Geocoding API. El cambio de proveedor queda pendiente.
+
+## Descarga de rutas sin conexión
+
+`GET /routes/:id/offline?lang=es|va|en` devuelve un paquete de lectura
+(`schemaVersion: 3`) con geometría, paradas, fichas de plantas y POIs,
+imágenes referenciadas con sus créditos y una revisión del contenido.
+El idioma valenciano `va` se resuelve como `ca`; los textos disponibles
+conservan su idioma y procedencia. Si una planta o POI referenciado ya no
+existe, responde 409. Las paradas patrocinadas conservan el nombre comercial
+y la ubicación básica que proporciona el catálogo de rutas.
+
+El frontend descarga las imágenes y las teselas directamente de sus fuentes.
+Guarda recorrido, fichas e imágenes en IndexedDB y el mapa en Cache API,
+con progreso, cancelación y eliminación. El backend reúne los datos del catálogo
+y no realiza la descarga de teselas.
+
+### Comprobación local
+
+`npm run test:routes:offline` valida el contrato HTTP con PGlite y datos de
+prueba, sin credenciales ni llamadas a APIs públicas.
+`npm run dev:route-offline` inicia en el puerto 3000 una demostración con dos
+rutas de cuatro paradas, fichas y una imagen ficticias en una base en memoria.
+Descarga solo «Ruta local de prueba»; deja «Ruta local sin descargar» para
+comprobar el aviso de indisponibilidad sin conexión. Las dos paradas culturales
+de cada recorrido tienen descripción e imagen para comprobar sus fichas.
+Permite probar el frontend sin una base de datos remota; las teselas requieren
+conexión durante la descarga.
+
+En el frontend, ejecuta build y preview, descarga la ruta de prueba y espera
+«Disponible sin conexión». Desactiva la red y recarga para comprobar mapa,
+recorrido, fichas e imagen. Las instrucciones y la prueba automatizada de
+navegador están en el README del frontend.
+
 Guarda plantas con especie, nombres por idioma, coordenadas e identificador; importa inventario
 municipal y conserva el enriquecimiento Wikipedia y la identificación Pl@ntNet.
 
@@ -44,6 +84,29 @@ node docs/check-db.mjs
 Carga `.env` y ejecuta `SELECT 1 AS ok, current_database() AS database`. Requiere que la base
 esté en marcha, no requiere tablas y no modifica datos. Devuelve la base conectada; ante fallo
 termina con código 1 y un mensaje sin credenciales. Tiempo de espera máximo: 20 segundos.
+
+## Trabajar sin red: snapshot local de PGlite
+
+`data/` contiene una copia completa de la base de Neon en un `dataDir` de **PGlite**
+(PostgreSQL embebido en WASM), comprimido y versionado en el repositorio. Sirve para desarrollar y
+probar contra datos reales sin depender del ancho de banda ni de la disponibilidad del proveedor.
+No sustituye a Neon en producción: es una fotografía de los datos en la fecha indicada en
+`data/snapshot-meta.json`.
+
+```powershell
+npm.cmd run dev:snapshot        # backend con los datos del snapshot, sin consultar Neon
+npm.cmd run db:snapshot:check   # comprueba recuentos, jsonb y endpoints principales
+npm.cmd run db:snapshot         # regenera el snapshot desde Neon (necesita pg_dump y DATABASE_URL)
+```
+
+`dev:snapshot` carga el archivo en una base en memoria y desvía el driver de Neon a PGlite, igual
+que hacen los tests. Cualquier escritura se pierde al cerrar el proceso. Para datos sintéticos o
+importaciones frescas del geoportal sigue estando `npm run dev:local`.
+
+El generador usa la conexión directa de Neon (sin `-pooler`), aplica las migraciones de
+`drizzle/`, vuelca solo los datos, verifica el número de filas tabla por tabla contra Neon y
+después escribe `data/naturemaps-pglite.tar.gz` junto a su metadato (fecha, filas, tamaño y
+SHA-256). Detalles en [data/README.md](data/README.md).
 
 ## Modelo y migración actual
 

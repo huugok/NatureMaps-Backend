@@ -128,3 +128,22 @@ export const USER_IDS = { admin: 0, catalog: 1, current: 2 } as const;
 
 /** Solo las rutas creadas por el usuario se pueden editar o borrar. */
 export function canEditRoute(origin: string): boolean { return origin === 'Usuario'; }
+
+/** Tramo de acceso desde la ubicación actual hasta el inicio de la ruta.
+ *  No modifica el recorrido guardado: solo devuelve la polilínea de entrada. */
+export async function routeAccess(id: number, from: { latitude: number, longitude: number }) {
+  const route = await getRoute(id)
+  if (!route || route.stops.length === 0) return null
+  const first = route.stops[0]
+  if (!first) return null
+  const routed = await routeChain([
+    { latitude: from.latitude, longitude: from.longitude },
+    { latitude: first.latitude, longitude: first.longitude },
+  ])
+  return {
+    path: routed.path,
+    distanceMeters: routed.distanceMeters,
+    durationSeconds: routed.durationSeconds,
+    start: { latitude: first.latitude, longitude: first.longitude },
+  }
+}
