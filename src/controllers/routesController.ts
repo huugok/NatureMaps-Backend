@@ -35,10 +35,25 @@ export async function routeUpdate(req: Request, res: Response) {
     if (typeof theme !== 'string' || !['botanica', 'cultural', 'mixta', 'sponsor'].includes(theme)) {
       res.status(400).json({ error: 'Tema no válido' }); return
     }
+    if (typeof description !== 'string' || !description.trim()) {
+      res.status(400).json({ error: 'La descripción es obligatoria' }); return
+    }
     if (!Array.isArray(stops) || stops.length < 2) {
       res.status(400).json({ error: 'La ruta necesita al menos dos paradas' }); return
     }
-    const updated = await updateRoute(id, { name: name.trim(), theme, description, stops })
+    const KINDS = ['planta', 'poi', 'sponsor']
+    for (const stop of stops) {
+      if (typeof stop !== 'object' || stop === null ||
+          !KINDS.includes(stop.kind) ||
+          typeof stop.id !== 'number' || !Number.isFinite(stop.id) ||
+          typeof stop.name !== 'string' || !stop.name.trim() ||
+          typeof stop.latitude !== 'number' || !Number.isFinite(stop.latitude) || stop.latitude < -90 || stop.latitude > 90 ||
+          typeof stop.longitude !== 'number' || !Number.isFinite(stop.longitude) || stop.longitude < -180 || stop.longitude > 180 ||
+          (stop.speciesId !== null && (typeof stop.speciesId !== 'number' || !Number.isFinite(stop.speciesId)))) {
+        res.status(400).json({ error: 'Parada no válida: kind, id, name, latitude/longitude y speciesId' }); return
+      }
+    }
+    const updated = await updateRoute(id, { name: name.trim(), theme, description: description.trim(), stops })
     if (!updated) { res.status(404).json({ error: 'Ruta no encontrada' }); return }
     res.json(updated)
   } catch (error) { sendError(res, error) }

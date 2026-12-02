@@ -82,7 +82,7 @@ export async function getRoute(id: number) {
 export type RouteUpdate = {
   name: string
   theme: string
-  description?: string
+  description: string
   stops: RouteStop[]
 }
 
@@ -106,7 +106,7 @@ export async function updateRoute(id: number, changes: RouteUpdate) {
   await db.execute(sql`
     update routes set
       name = ${changes.name}, theme = ${changes.theme},
-      description = ${changes.description ?? ''},
+      description = ${changes.description},
       stops = ${JSON.stringify(changes.stops)}::jsonb,
       path = ${JSON.stringify(routed.path)}::jsonb,
       distance_meters = ${routed.distanceMeters}, duration_seconds = ${routed.durationSeconds},
