@@ -13,19 +13,22 @@ test('PUT /routes/:id: validación completa y solo rutas Usuario', async (t) => 
   try {
     process.env.VALHALLA_URL = 'https://valhalla.test'
     const originalFetch = globalThis.fetch
+    let lastLocations = null
+    let valhallaCalls = 0
     globalThis.fetch = async (input, init) => {
       const url = new URL(String(input))
       if (url.hostname === '127.0.0.1') return originalFetch(input, init)
       const body = JSON.parse(init.body)
-      const [origin, destination] = body.locations
+      lastLocations = body.locations
+      valhallaCalls++
       return Response.json({ trip: { status: 0, summary: { length: 0.001, time: 1 },
         legs: [{ shape: `_a~iF~}~f@_ibE~hbE`, summary: { length: 0.001, time: 1 } }] } })
     }
 
-    async function insertRoute(name, origen, userId) {
+    async function insertRoute(name, origen, userId, shape = 'circular') {
       const r = await pg.query(`insert into routes (name, theme, shape, length_category, distance_meters, duration_seconds,
         start_latitude, start_longitude, description, stops, path, origen, user_id)
-        values ($1,'botanica','circular','corta',1,1,0,0,'desc','[]','[[0,0],[0,0]]',$2,$3) returning id`, [name, origen, userId])
+        values ($1,'botanica',$4,'corta',1,1,0,0,'desc','[]','[[0,0],[0,0]]',$2,$3) returning id`, [name, origen, userId, shape])
       return r.rows[0].id
     }
     const usuarioId = await insertRoute('Propia', 'Usuario', 2)
@@ -76,6 +79,20 @@ test('PUT /routes/:id: validación completa y solo rutas Usuario', async (t) => 
     })
     await t.test('inexistente → 404', async () => {
       assert.equal((await put(999999, valid)).status, 404)
+    })
+    await t.test('shape: circular cierra anillo, lineal no; shape no cambia', async () => {
+      // routeChain pide tramos en serie; nº de llamadas = waypoints - 1.
+      const circ = await insertRoute('Circ', 'Usuario', 2, 'circular')
+      valhallaCalls = 0
+      const r1 = await put(circ, { ...valid, name: 'Circular' }); assert.equal(r1.status, 200)
+      assert.equal(valhallaCalls, valid.stops.length, 'circular: stops + 1 cierre → stops tramos')
+      assert.equal((await r1.json()).shape, 'circular')
+
+      const lin = await insertRoute('Lin', 'Usuario', 2, 'lineal')
+      valhallaCalls = 0
+      const r2 = await put(lin, { ...valid, name: 'Lineal' }); assert.equal(r2.status, 200)
+      assert.equal(valhallaCalls, valid.stops.length - 1, 'lineal: sin cierre → stops-1 tramos')
+      assert.equal((await r2.json()).shape, 'lineal')
     })
   } finally { await restore(); await pg.close() }
 })

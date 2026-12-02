@@ -97,12 +97,14 @@ function categoryFor(meters: number): string {
 export async function updateRoute(id: number, changes: RouteUpdate) {
   const first = changes.stops[0]
   if (!first || changes.stops.length < 2) throw new Error('La ruta necesita al menos dos paradas')
-  const existing = (await db.execute<{ id: number }>(sql`select id from routes where id = ${id} limit 1`)).rows[0]
+  const existing = (await db.execute<{ id: number, shape: string }>(sql`select id, shape from routes where id = ${id} limit 1`)).rows[0]
   if (!existing) return null
-  const routed = await routeChain([
-    ...changes.stops.map((stop) => ({ latitude: stop.latitude, longitude: stop.longitude })),
-    { latitude: first.latitude, longitude: first.longitude },
-  ])
+  const stops = changes.stops.map((stop) => ({ latitude: stop.latitude, longitude: stop.longitude }))
+  // Circular cierra anillo (1ª parada al final); lineal NO. `shape` no cambia.
+  const waypoints = existing.shape === 'lineal'
+    ? stops
+    : [...stops, { latitude: first.latitude, longitude: first.longitude }]
+  const routed = await routeChain(waypoints)
   await db.execute(sql`
     update routes set
       name = ${changes.name}, theme = ${changes.theme},
