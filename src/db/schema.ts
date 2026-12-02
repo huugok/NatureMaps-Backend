@@ -239,8 +239,9 @@ export const routes = pgTable('routes', {
   // Geometría completa del recorrido (ya decodificada de la polilínea de Valhalla).
   path: jsonb('path').$type<RoutePoint[]>().notNull(),
   generatedAt: timestamp('generated_at', { withTimezone: true }).defaultNow().notNull(),
-  // Sin login: usuario 1 hardcodeado. Origen «Predeterminado» para el catálogo
-  // y «Administración» para las rutas creadas desde la app; cambiar con login.
+  // Sin login hardcodeado: 0=Administración, 1=Predeterminado, 2=Usuario.
+  // Origen «Predeterminado» catálogo, «Administración» propio, «Usuario» editable.
+  // user_id por defecto 1; el usuario actual (2) se pondrá con login.
   userId: integer('user_id').notNull().default(1),
   origin: text('origen').notNull().default('Predeterminado'),
 }, (table) => [
