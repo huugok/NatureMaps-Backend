@@ -94,5 +94,16 @@ test('PUT /routes/:id: validación completa y solo rutas Usuario', async (t) => 
       assert.equal(valhallaCalls, valid.stops.length - 1, 'lineal: sin cierre → stops-1 tramos')
       assert.equal((await r2.json()).shape, 'lineal')
     })
+
+    await t.test('DELETE: 204 borra la propia, 403 catálogo, 404 inexistente', async () => {
+      const del = (id) => originalFetch(`${root}/routes/${id}`, { method: 'DELETE' })
+      const propia = await insertRoute('Borrar', 'Usuario', 2)
+      const res = await del(propia)
+      assert.equal(res.status, 204)
+      assert.equal((await pg.query('select count(*)::int n from routes where id = $1', [propia])).rows[0].n, 0)
+
+      assert.equal((await del(predetId)).status, 403)
+      assert.equal((await del(999999)).status, 404)
+    })
   } finally { await restore(); await pg.close() }
 })

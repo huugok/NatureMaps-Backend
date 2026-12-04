@@ -1,4 +1,5 @@
 import { sql } from 'drizzle-orm'
+import { CatalogError } from './catalogError.js'
 import { db } from '../db/index.js'
 import { routeChain } from './routeGenerator.js'
 import type { RoutePoint, RouteStop } from '../db/schema.js'
@@ -92,13 +93,44 @@ function categoryFor(meters: number): string {
   return 'larga'
 }
 
+/** Validación de dominio y permisos: el controlador solo parsea y responde. */
+function validateChanges(changes: RouteUpdate) {
+  if (typeof changes?.name !== 'string' || !changes.name.trim()) throw new CatalogError(400, 'El nombre es obligatorio')
+  if (typeof changes?.theme !== 'string' || !['botanica', 'cultural', 'mixta', 'sponsor'].includes(changes.theme)) {
+    throw new CatalogError(400, 'Tema no válido')
+  }
+  if (typeof changes?.description !== 'string' || !changes.description.trim()) {
+    throw new CatalogError(400, 'La descripción es obligatoria')
+  }
+  if (!Array.isArray(changes?.stops) || changes.stops.length < 2) {
+    throw new CatalogError(400, 'La ruta necesita al menos dos paradas')
+  }
+  const kinds = ['planta', 'poi', 'sponsor']
+  for (const stop of changes.stops) {
+    if (typeof stop !== 'object' || stop === null || !kinds.includes(stop.kind)
+      || typeof stop.id !== 'number' || !Number.isFinite(stop.id)
+      || typeof stop.name !== 'string' || !stop.name.trim()
+      || typeof stop.latitude !== 'number' || !Number.isFinite(stop.latitude) || stop.latitude < -90 || stop.latitude > 90
+      || typeof stop.longitude !== 'number' || !Number.isFinite(stop.longitude) || stop.longitude < -180 || stop.longitude > 180
+      || (stop.speciesId !== null && (typeof stop.speciesId !== 'number' || !Number.isFinite(stop.speciesId)))) {
+      throw new CatalogError(400, 'Parada no válida: kind, id, name, latitude/longitude y speciesId')
+    }
+  }
+}
+
+async function editableRoute(id: number) {
+  const route = await getRoute(id)
+  if (!route) throw new CatalogError(404, 'Ruta no encontrada')
+  if (!canEditRoute(route.origin)) throw new CatalogError(403, 'Solo se pueden modificar rutas del usuario')
+  return route
+}
+
 /** Guarda los cambios de una ruta: nombre, tema y paradas. El recorrido se
  *  recalcula con Valhalla para que el mapa refleje exactamente lo editable. */
 export async function updateRoute(id: number, changes: RouteUpdate) {
-  const first = changes.stops[0]
-  if (!first || changes.stops.length < 2) throw new Error('La ruta necesita al menos dos paradas')
-  const existing = (await db.execute<{ id: number, shape: string }>(sql`select id, shape from routes where id = ${id} limit 1`)).rows[0]
-  if (!existing) return null
+  validateChanges(changes)
+  const existing = await editableRoute(id)
+  const first = changes.stops[0]!
   const stops = changes.stops.map((stop) => ({ latitude: stop.latitude, longitude: stop.longitude }))
   // Circular cierra anillo (1ª parada al final); lineal NO. `shape` no cambia.
   const waypoints = existing.shape === 'lineal'
@@ -107,8 +139,8 @@ export async function updateRoute(id: number, changes: RouteUpdate) {
   const routed = await routeChain(waypoints)
   await db.execute(sql`
     update routes set
-      name = ${changes.name}, theme = ${changes.theme},
-      description = ${changes.description},
+      name = ${changes.name.trim()}, theme = ${changes.theme},
+      description = ${changes.description.trim()},
       stops = ${JSON.stringify(changes.stops)}::jsonb,
       path = ${JSON.stringify(routed.path)}::jsonb,
       distance_meters = ${routed.distanceMeters}, duration_seconds = ${routed.durationSeconds},
@@ -119,17 +151,17 @@ export async function updateRoute(id: number, changes: RouteUpdate) {
   return getRoute(id)
 }
 
-/** Borrado permanente de una ruta. */
-export async function deleteRoute(id: number): Promise<boolean> {
-  const result = await db.execute<{ id: number }>(sql`delete from routes where id = ${id} returning id`)
-  return result.rows.length > 0
+/** Borrado permanente de una ruta (solo las del usuario). */
+export async function deleteRoute(id: number): Promise<void> {
+  await editableRoute(id)
+  await db.execute(sql`delete from routes where id = ${id}`)
 }
 
 /** Usuarios hardcodeados hasta que exista login. */
-export const USER_IDS = { admin: 0, catalog: 1, current: 2 } as const;
+export const USER_IDS = { admin: 0, catalog: 1, current: 2 } as const
 
 /** Solo las rutas creadas por el usuario se pueden editar o borrar. */
-export function canEditRoute(origin: string): boolean { return origin === 'Usuario'; }
+export function canEditRoute(origin: string): boolean { return origin === 'Usuario' }
 
 /** Tramo de acceso desde la ubicación actual hasta el inicio de la ruta.
  *  No modifica el recorrido guardado: solo devuelve la polilínea de entrada. */
