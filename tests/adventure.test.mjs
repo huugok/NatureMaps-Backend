@@ -44,12 +44,12 @@ test('modo aventura', async (t) => {
       assert.equal(res.body.level, 1)
       assert.equal(res.body.xp, 0)
       assert.equal(res.body.capturesEnabled, true)
-      assert.equal(res.body.achievements.length, 10)
+      assert.equal(res.body.achievements.length, 13)
       assert.ok(!res.body.achievements.find((a) => a.id === 'cazador').pending)
       assert.ok(!res.body.achievements.find((a) => a.id === 'explorador').pending)
       assert.equal(res.body.missions.length, 11)
       assert.ok(!res.body.missions.find((m) => m.id === 'caza-5').pending)
-      assert.equal(res.body.rewards.length, 11)
+      assert.equal(res.body.rewards.length, 14)
       assert.ok(res.body.rewards.every((r) => !r.unlocked))
     })
 
@@ -132,6 +132,9 @@ test('modo aventura', async (t) => {
       assert.equal(res.body.xp, 40)
       assert.ok(res.body.newAchievements.includes('superveloz'))
       assert.ok(res.body.state.missions.find((m) => m.id === 'ruta-botanica').completed)
+      const semilla = res.body.state.achievements.find((a) => a.id === 'semilla')
+      assert.deepEqual([semilla.category, semilla.progress, semilla.goal, semilla.unlocked], ['distancia', 2, 5, false])
+      assert.deepEqual(res.body.state.achievements.filter((a) => a.category === 'distancia').map((a) => a.goal), [5, 10, 50, 100, 500])
     })
 
     await t.test('una zona verde cuenta una vez al día', async () => {
