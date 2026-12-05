@@ -17,6 +17,10 @@ export function wireResult(result, query) {
       if (value === null || value === undefined) return null
       if (dataTypeID === 114 || dataTypeID === 3802) return JSON.stringify(value)
       if (typeof value === 'boolean') return value ? 't' : 'f'
+      // Las columnas date llegan como AAAA-MM-DD, igual que desde Neon.
+      if (dataTypeID === 1082 && value instanceof Date) return value.toISOString().slice(0, 10)
+      // timestamp sin zona: Neon lo manda sin «Z» y Drizzle le añade la zona al leerlo.
+      if (dataTypeID === 1114 && value instanceof Date) return value.toISOString().replace('T', ' ').replace('Z', '')
       if (value instanceof Date) return value.toISOString()
       return String(value)
     })),

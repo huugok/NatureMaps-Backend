@@ -1,0 +1,182 @@
+// Reglas del modo aventura: niveles, logros, misiones y premios. Todo lo que el jugador
+// ve se calcula a partir de sus eventos (tabla adventure_events) y de las misiones que ha
+// recogido, con estas tablas fijas. Los textos (nombres, descripciones, títulos con su
+// forma «ella/él/neutro») los pone el frontend con sus traducciones: aquí solo van
+// identificadores y números.
+
+/**
+ * La caza de especies (NM-29) llega en su propia rama. Mientras no esté, los logros y
+ * misiones que dependen de ella se devuelven como `pending` y no cuentan para nada.
+ */
+export const CAPTURES_ENABLED = false
+
+export const EVENT_KINDS = ['mode_opened', 'article_read', 'green_area_visited', 'route_completed'] as const
+export type EventKind = (typeof EVENT_KINDS)[number] | 'capture'
+
+/** XP que da cada evento la primera vez que cuenta (los duplicados no dan nada). */
+export const EVENT_XP: Record<EventKind, number> = {
+  mode_opened: 0,
+  article_read: 10,
+  green_area_visited: 20,
+  route_completed: 40,
+  capture: 15,
+}
+
+/** XP para pasar del nivel `level` al siguiente: crece 50 por nivel (50, 100, 150…). */
+export function xpForNextLevel(level: number): number {
+  return 50 * level
+}
+
+export function levelFromXp(totalXp: number): { level: number; xpInLevel: number; xpForNext: number } {
+  let level = 1
+  let rest = totalXp
+  while (rest >= xpForNextLevel(level)) {
+    rest -= xpForNextLevel(level)
+    level += 1
+  }
+  return { level, xpInLevel: rest, xpForNext: xpForNextLevel(level) }
+}
+
+/** Resumen de lo que ha hecho el jugador, la base de logros y misiones. */
+export interface Stats {
+  greenAreas: number
+  articles: number
+  routes: number
+  walkedMeters: number
+  fastRoute: boolean
+  earlyRoute: boolean
+  bestStreak: number
+  species: number
+  level: number
+  achievements: number
+}
+
+export type AchievementCategory = 'exploracion' | 'coleccion' | 'constancia'
+export type RewardType = 'title' | 'frame' | 'background' | 'melody'
+
+export interface AchievementRule {
+  id: string
+  category: AchievementCategory
+  goal: number
+  reward: string
+  needsCaptures?: boolean
+  progress: (stats: Stats) => number
+}
+
+export const ACHIEVEMENTS: AchievementRule[] = [
+  { id: 'explorador', category: 'exploracion', goal: 5, reward: 'exploradora-del-turia', progress: (s) => s.greenAreas },
+  // Una ruta de al menos 2 km en 20 minutos o menos.
+  { id: 'superveloz', category: 'exploracion', goal: 1, reward: 'viento-veloz', progress: (s) => (s.fastRoute ? 1 : 0) },
+  // 50 km caminados en rutas (el progreso va en km).
+  { id: 'trotamundos', category: 'exploracion', goal: 50, reward: 'huerta-valenciana', progress: (s) => Math.floor(s.walkedMeters / 1000) },
+  { id: 'lectora-curiosa', category: 'exploracion', goal: 5, reward: 'sabia-de-valencia', progress: (s) => s.articles },
+  { id: 'cazador', category: 'coleccion', goal: 10, reward: 'cazadora-de-plantas', needsCaptures: true, progress: (s) => s.species },
+  { id: 'botanico', category: 'coleccion', goal: 30, reward: 'herbario', needsCaptures: true, progress: (s) => s.species },
+  { id: 'leyenda', category: 'coleccion', goal: 120, reward: 'leyenda-del-turia', needsCaptures: true, progress: (s) => s.species },
+  { id: 'gymbro', category: 'constancia', goal: 10, reward: 'hojas-de-palmera', progress: (s) => s.routes },
+  { id: 'racha', category: 'constancia', goal: 7, reward: 'paseo-por-el-turia', progress: (s) => s.bestStreak },
+  // Una ruta terminada antes de las 8:00 (hora de Valencia).
+  { id: 'madrugador', category: 'constancia', goal: 1, reward: 'amanecer-con-pajaros', progress: (s) => (s.earlyRoute ? 1 : 0) },
+]
+
+export interface RewardRule {
+  id: string
+  type: RewardType
+  /** Logro que lo desbloquea, o nivel mínimo si se gana subiendo de nivel. */
+  achievement?: string
+  level?: number
+}
+
+export const REWARDS: RewardRule[] = [
+  ...ACHIEVEMENTS.map((a): RewardRule => ({ id: a.reward, type: rewardType(a.reward), achievement: a.id })),
+  { id: 'atardecer-en-la-albufera', type: 'background', level: 5 },
+]
+
+function rewardType(id: string): RewardType {
+  if (['viento-veloz', 'hojas-de-palmera', 'herbario'].includes(id)) return 'frame'
+  if (['huerta-valenciana'].includes(id)) return 'background'
+  if (['paseo-por-el-turia', 'amanecer-con-pajaros'].includes(id)) return 'melody'
+  return 'title'
+}
+
+export type MissionPeriod = 'diaria' | 'semanal' | 'aventurero'
+
+/** Lo que el jugador ha hecho dentro del periodo de una misión. */
+export interface PeriodStats {
+  modeOpened: number
+  routes: number
+  greenAreas: number
+  articles: number
+  captures: number
+  newSpecies: number
+}
+
+export interface MissionRule {
+  id: string
+  period: MissionPeriod
+  goal: number
+  xp: number
+  icon: 'leaf' | 'star' | 'route' | 'book'
+  needsCaptures?: boolean
+  progress: (period: PeriodStats, stats: Stats) => number
+}
+
+export const MISSIONS: MissionRule[] = [
+  { id: 'caza-5', period: 'diaria', goal: 5, xp: 50, icon: 'leaf', needsCaptures: true, progress: (p) => p.captures },
+  { id: 'abre-aventura', period: 'diaria', goal: 1, xp: 10, icon: 'star', progress: (p) => p.modeOpened },
+  { id: 'ruta-botanica', period: 'diaria', goal: 1, xp: 40, icon: 'route', progress: (p) => p.routes },
+  { id: 'planta-nueva', period: 'diaria', goal: 1, xp: 30, icon: 'leaf', needsCaptures: true, progress: (p) => p.newSpecies },
+  { id: 'caza-20', period: 'semanal', goal: 20, xp: 200, icon: 'leaf', needsCaptures: true, progress: (p) => p.captures },
+  { id: 'rutas-3', period: 'semanal', goal: 3, xp: 150, icon: 'route', progress: (p) => p.routes },
+  { id: 'zonas-2', period: 'semanal', goal: 2, xp: 100, icon: 'route', progress: (p) => p.greenAreas },
+  { id: 'articulos-2', period: 'semanal', goal: 2, xp: 100, icon: 'book', progress: (p) => p.articles },
+  { id: 'nivel-10', period: 'aventurero', goal: 10, xp: 300, icon: 'star', progress: (_p, s) => s.level },
+  { id: 'registra-10', period: 'aventurero', goal: 10, xp: 250, icon: 'leaf', needsCaptures: true, progress: (_p, s) => s.species },
+  { id: 'logros-5', period: 'aventurero', goal: 5, xp: 200, icon: 'star', progress: (_p, s) => s.achievements },
+]
+
+// --- Fechas en hora de Valencia -----------------------------------------------------
+
+const TIME_ZONE = 'Europe/Madrid'
+
+/** Día local (AAAA-MM-DD) de un instante. */
+export function localDay(date: Date): string {
+  return new Intl.DateTimeFormat('en-CA', { timeZone: TIME_ZONE, year: 'numeric', month: '2-digit', day: '2-digit' }).format(date)
+}
+
+/** Hora local (0-23) de un instante. */
+export function localHour(date: Date): number {
+  return Number(new Intl.DateTimeFormat('en-GB', { timeZone: TIME_ZONE, hour: '2-digit', hourCycle: 'h23' }).format(date))
+}
+
+/** Semana ISO (AAAA-Www) de un día AAAA-MM-DD. */
+export function isoWeek(day: string): string {
+  const date = new Date(`${day}T00:00:00Z`)
+  const weekday = date.getUTCDay() || 7
+  date.setUTCDate(date.getUTCDate() + 4 - weekday)
+  const yearStart = new Date(Date.UTC(date.getUTCFullYear(), 0, 1))
+  const week = Math.ceil(((date.getTime() - yearStart.getTime()) / 86_400_000 + 1) / 7)
+  return `${date.getUTCFullYear()}-W${String(week).padStart(2, '0')}`
+}
+
+/** Clave del periodo de una misión para el día dado. */
+export function periodKey(period: MissionPeriod, day: string): string {
+  if (period === 'diaria') return day
+  if (period === 'semanal') return isoWeek(day)
+  return 'siempre'
+}
+
+/** Mayor número de días seguidos de una lista de días AAAA-MM-DD. */
+export function longestStreak(days: string[]): number {
+  const sorted = [...new Set(days)].sort()
+  let best = 0
+  let run = 0
+  let previous: number | null = null
+  for (const day of sorted) {
+    const time = Date.parse(`${day}T00:00:00Z`)
+    run = previous !== null && time - previous === 86_400_000 ? run + 1 : 1
+    best = Math.max(best, run)
+    previous = time
+  }
+  return best
+}
