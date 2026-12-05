@@ -5,10 +5,10 @@
 // identificadores y números.
 
 /**
- * La caza de especies (NM-29) llega en su propia rama. Mientras no esté, los logros y
+ * Caza de especies (NM-29). Con false, los logros y
  * misiones que dependen de ella se devuelven como `pending` y no cuentan para nada.
  */
-export const CAPTURES_ENABLED = false
+export const CAPTURES_ENABLED = true
 
 export const EVENT_KINDS = ['mode_opened', 'article_read', 'green_area_visited', 'route_completed'] as const
 export type EventKind = (typeof EVENT_KINDS)[number] | 'capture'

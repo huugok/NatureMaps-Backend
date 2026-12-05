@@ -83,7 +83,7 @@ async function loadProfile(userId: number): Promise<ProfileRow | null> {
   return row ?? null
 }
 
-async function requireProfile(userId: number): Promise<ProfileRow> {
+export async function requireProfile(userId: number): Promise<ProfileRow> {
   const row = await loadProfile(userId)
   if (!row) throw new CatalogError(409, 'Primero completa tus datos de jugador')
   return row
