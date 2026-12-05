@@ -63,7 +63,7 @@ export function resetCatalogCache() {
   catalogCache = null
 }
 
-async function capturedSpecies(userId: number): Promise<Map<string, Date>> {
+export async function capturedSpecies(userId: number): Promise<Map<string, Date>> {
   const rows = await db.select({ ref: adventureEvents.ref, createdAt: adventureEvents.createdAt }).from(adventureEvents)
     .where(and(eq(adventureEvents.userId, userId), eq(adventureEvents.kind, 'capture')))
     .orderBy(adventureEvents.id)

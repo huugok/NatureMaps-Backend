@@ -189,3 +189,8 @@ export function longestStreak(days: string[]): number {
   }
   return best
 }
+
+/** Herramientas de prueba (POST /aventura/pruebas): solo con NM_PRUEBAS_AVENTURA=1, que pone dev:local. */
+export function testToolsEnabled(): boolean {
+  return process.env.NM_PRUEBAS_AVENTURA === '1'
+}

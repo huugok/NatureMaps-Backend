@@ -1,6 +1,7 @@
 import type { Request, Response } from 'express'
 import * as adventure from '../services/adventure.js'
 import * as captures from '../services/adventureCaptures.js'
+import { runTestAction } from '../services/adventureTestTools.js'
 import type { SessionUser } from '../services/auth.js'
 import { handle, sendError } from './params.js'
 
@@ -56,3 +57,6 @@ export const postCapture = action((userId, req) => captures.capture(userId, body
 
 /** GET /aventura/cerca?lat=&lon= — especie del catálogo sin cazar más cercana. */
 export const getNearby = action((userId, req) => captures.nearbyTarget(userId, req.query as Record<string, unknown>))
+
+/** POST /aventura/pruebas — simula rutas o desbloquea logros (solo en el backend local). */
+export const postTest = action((userId, req) => runTestAction(userId, body(req).action))
