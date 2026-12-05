@@ -5,7 +5,7 @@ import { CatalogError } from './catalogError.js'
 import {
   ACHIEVEMENTS, CAPTURES_ENABLED, EVENT_KINDS, EVENT_XP, MISSIONS, REWARDS,
   isoWeek, levelFromXp, localDay, localHour, longestStreak, periodKey,
-  type EventKind, type PeriodStats, type RewardType, type Stats,
+  type EventKind, type PeriodStats, type RewardType, type Stats, testToolsEnabled,
 } from './adventureRules.js'
 
 // Modo aventura: perfil del jugador, eventos que dan XP, logros, misiones y premios.
@@ -63,6 +63,8 @@ export interface AdventureState {
   missions: MissionView[]
   rewards: RewardView[]
   capturesEnabled: boolean
+  /** Hay herramientas de prueba (solo en el backend local). */
+  testTools: boolean
 }
 
 type ProfileRow = typeof adventureProfiles.$inferSelect
@@ -175,6 +177,7 @@ export async function adventureState(userId: number, now = new Date()): Promise<
     missions,
     rewards,
     capturesEnabled: CAPTURES_ENABLED,
+    testTools: testToolsEnabled(),
   }
 }
 
