@@ -98,7 +98,7 @@ export interface RewardRule {
 
 export const REWARDS: RewardRule[] = [
   ...ACHIEVEMENTS.map((a): RewardRule => ({ id: a.reward, type: rewardType(a.reward), achievement: a.id })),
-  { id: 'atardecer-en-la-albufera', type: 'background', level: 5 },
+  { id: 'atardecer-en-la-albufera', type: 'background', level: 2 },
 ]
 
 function rewardType(id: string): RewardType {
