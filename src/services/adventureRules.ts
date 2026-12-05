@@ -51,7 +51,7 @@ export interface Stats {
   achievements: number
 }
 
-export type AchievementCategory = 'exploracion' | 'coleccion' | 'constancia'
+export type AchievementCategory = 'exploracion' | 'coleccion' | 'constancia' | 'distancia'
 export type RewardType = 'title' | 'frame' | 'background' | 'melody'
 
 export interface AchievementRule {
@@ -63,20 +63,29 @@ export interface AchievementRule {
   progress: (stats: Stats) => number
 }
 
+const DISTANCE_BADGES: [string, number, string][] = [
+  ['semilla', 5, 'brote-verde'],
+  ['plantula', 10, 'hojas-de-palmera'],
+  ['arbusto', 50, 'huerta-valenciana'],
+  ['arbol-joven', 100, 'raiz-firme'],
+  ['secuoya', 500, 'corona-de-secuoya'],
+]
+
 export const ACHIEVEMENTS: AchievementRule[] = [
   { id: 'explorador', category: 'exploracion', goal: 5, reward: 'exploradora-del-turia', progress: (s) => s.greenAreas },
   // Una ruta de al menos 2 km en 20 minutos o menos.
   { id: 'superveloz', category: 'exploracion', goal: 1, reward: 'viento-veloz', progress: (s) => (s.fastRoute ? 1 : 0) },
-  // 50 km caminados en rutas (el progreso va en km).
-  { id: 'trotamundos', category: 'exploracion', goal: 50, reward: 'huerta-valenciana', progress: (s) => Math.floor(s.walkedMeters / 1000) },
   { id: 'lectora-curiosa', category: 'exploracion', goal: 5, reward: 'sabia-de-valencia', progress: (s) => s.articles },
   { id: 'cazador', category: 'coleccion', goal: 10, reward: 'cazadora-de-plantas', needsCaptures: true, progress: (s) => s.species },
   { id: 'botanico', category: 'coleccion', goal: 30, reward: 'herbario', needsCaptures: true, progress: (s) => s.species },
   { id: 'leyenda', category: 'coleccion', goal: 120, reward: 'leyenda-del-turia', needsCaptures: true, progress: (s) => s.species },
-  { id: 'gymbro', category: 'constancia', goal: 10, reward: 'hojas-de-palmera', progress: (s) => s.routes },
   { id: 'racha', category: 'constancia', goal: 7, reward: 'paseo-por-el-turia', progress: (s) => s.bestStreak },
   // Una ruta terminada antes de las 8:00 (hora de Valencia).
   { id: 'madrugador', category: 'constancia', goal: 1, reward: 'amanecer-con-pajaros', progress: (s) => (s.earlyRoute ? 1 : 0) },
+  // Escala de distancia: km caminados en rutas, de semilla a secuoya (el progreso va en km).
+  ...DISTANCE_BADGES.map(([id, km, reward]): AchievementRule => ({
+    id, category: 'distancia', goal: km, reward, progress: (s) => Math.floor(s.walkedMeters / 1000),
+  })),
 ]
 
 export interface RewardRule {
@@ -93,7 +102,7 @@ export const REWARDS: RewardRule[] = [
 ]
 
 function rewardType(id: string): RewardType {
-  if (['viento-veloz', 'hojas-de-palmera', 'herbario'].includes(id)) return 'frame'
+  if (['viento-veloz', 'hojas-de-palmera', 'herbario', 'corona-de-secuoya'].includes(id)) return 'frame'
   if (['huerta-valenciana'].includes(id)) return 'background'
   if (['paseo-por-el-turia', 'amanecer-con-pajaros'].includes(id)) return 'melody'
   return 'title'
