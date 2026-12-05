@@ -1,0 +1,48 @@
+import type { Request, Response } from 'express'
+import * as adventure from '../services/adventure.js'
+import type { SessionUser } from '../services/auth.js'
+import { handle, sendError } from './params.js'
+
+// Modo aventura (/aventura). Solo cuentas con contraseña: los alumnos usan el modo
+// educativo de su clase y no tienen perfil de jugador.
+
+function body(req: Request): Record<string, unknown> {
+  return typeof req.body === 'object' && req.body !== null ? req.body as Record<string, unknown> : {}
+}
+
+function playerId(res: Response): number | null {
+  const user = res.locals.user as SessionUser
+  if (user.kind !== 'user') {
+    res.status(403).json({ error: 'El modo aventura es para cuentas de usuario' })
+    return null
+  }
+  return user.id
+}
+
+function action(run: (userId: number, req: Request) => Promise<unknown>) {
+  return handle(async (req: Request, res: Response) => {
+    try {
+      const userId = playerId(res)
+      if (userId === null) return
+      res.json(await run(userId, req))
+    } catch (error) { sendError(res, error) }
+  })
+}
+
+/** GET /aventura/estado — perfil, nivel, logros, misiones y premios. */
+export const getState = action((userId) => adventure.adventureState(userId))
+
+/** PUT /aventura/perfil — país, fecha de nacimiento y forma de los títulos (con confirmación). */
+export const putProfile = action((userId, req) => adventure.saveProfile(userId, body(req)))
+
+/** PATCH /aventura/perfil — forma de los títulos o guía vista. */
+export const patchProfile = action((userId, req) => adventure.updateProfile(userId, body(req)))
+
+/** PUT /aventura/premios/:type — aplica o quita un premio. */
+export const putReward = action((userId, req) => adventure.applyReward(userId, req.params.type, body(req)))
+
+/** POST /aventura/eventos — registra algo que el jugador ha hecho. */
+export const postEvent = action((userId, req) => adventure.addEvent(userId, body(req)))
+
+/** POST /aventura/misiones/:code/recoger — cobra una misión completada. */
+export const postClaim = action((userId, req) => adventure.claimMission(userId, req.params.code))

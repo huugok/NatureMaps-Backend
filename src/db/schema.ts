@@ -1,6 +1,6 @@
 import { sql } from 'drizzle-orm'
 import type { AnyPgColumn } from 'drizzle-orm/pg-core'
-import { boolean, check, doublePrecision, index, integer, jsonb, pgTable, serial, text, timestamp, uniqueIndex } from 'drizzle-orm/pg-core'
+import { boolean, check, date, doublePrecision, index, integer, jsonb, pgTable, serial, text, timestamp, uniqueIndex } from 'drizzle-orm/pg-core'
 
 // Cuentas con contraseña: paseantes, jugadores y profesores. Los alumnos no tienen cuenta
 // aquí: entran con el código de su clase y su correo (tabla class_students).
@@ -387,4 +387,61 @@ export const editorialArticles = pgTable('editorial_articles', {
   check('editorial_articles_text_check', sql`length(trim(${table.slug})) > 0 and length(trim(${table.language})) > 0 and length(trim(${table.title})) > 0 and length(trim(${table.summary})) > 0 and length(trim(${table.body})) > 0`),
   check('editorial_articles_topic_check', sql`${table.topic} in ('flora', 'parques', 'jardines', 'paisajismo', 'historia', 'entorno-urbano', 'tradiciones', 'gastronomia')`),
   check('editorial_articles_sources_check', sql`jsonb_typeof(${table.sources}) = 'array' and jsonb_array_length(${table.sources}) > 0`),
+])
+
+// Modo aventura: perfil de jugador, eventos que dan XP y avanzan logros y misiones, y
+// misiones recogidas. Solo cuentas con contraseña (los alumnos usan el modo educativo).
+// El progreso no se guarda acumulado: se calcula a partir de los eventos, así un logro
+// o una misión no pueden quedar desincronizados de lo que el jugador ha hecho.
+export const adventureProfiles = pgTable('adventure_profiles', {
+  userId: integer('user_id').primaryKey().references(() => users.id, { onDelete: 'cascade' }),
+  // País (ISO 3166-1 alfa-2) y fecha de nacimiento: se piden al entrar al modo, con
+  // confirmación de que son correctos, para guardar los logros y unir comunidades.
+  country: text('country').notNull(),
+  birthDate: date('birth_date', { mode: 'string' }).notNull(),
+  // Cómo se nombra al jugador en títulos y logros: «ella», «el» o «neutro».
+  titleForm: text('title_form').notNull().default('neutro'),
+  // Premios aplicados (identificadores del catálogo de recompensas; null = ninguno).
+  appliedTitle: text('applied_title'),
+  appliedFrame: text('applied_frame'),
+  appliedBackground: text('applied_background'),
+  appliedMelody: text('applied_melody'),
+  // La guía de bocadillos solo se enseña la primera vez.
+  guideSeen: boolean('guide_seen').notNull().default(false),
+  dataConfirmedAt: timestamp('data_confirmed_at').defaultNow().notNull(),
+  createdAt: timestamp('created_at').defaultNow().notNull(),
+}, (table) => [
+  check('adventure_profiles_country_check', sql`${table.country} ~ '^[A-Z]{2}$'`),
+  check('adventure_profiles_title_form_check', sql`${table.titleForm} in ('ella', 'el', 'neutro')`),
+])
+
+// Cada cosa que hace el jugador en el modo. `ref` identifica el objeto (slug del
+// artículo, grupo de la zona verde, id de la ruta o de la especie); `amount` son metros
+// caminados y `minutes` la duración de una ruta. `xp` es la experiencia que dio.
+export const adventureEvents = pgTable('adventure_events', {
+  id: serial('id').primaryKey(),
+  userId: integer('user_id').notNull().references(() => users.id, { onDelete: 'cascade' }),
+  kind: text('kind').notNull(),
+  ref: text('ref'),
+  amount: integer('amount').notNull().default(0),
+  minutes: integer('minutes'),
+  xp: integer('xp').notNull().default(0),
+  // Día del evento en hora de Valencia (las misiones diarias y las rachas van por día local).
+  day: date('day', { mode: 'string' }).notNull(),
+  createdAt: timestamp('created_at').defaultNow().notNull(),
+}, (table) => [
+  index('adventure_events_user_kind_idx').on(table.userId, table.kind),
+  check('adventure_events_amount_check', sql`${table.amount} >= 0 and (${table.minutes} is null or ${table.minutes} >= 0) and ${table.xp} >= 0`),
+])
+
+// Misiones recogidas. `period` es el día (diarias), la semana ISO (semanales) o
+// 'siempre' (aventurero): una misión se puede recoger una vez por periodo.
+export const adventureMissionClaims = pgTable('adventure_mission_claims', {
+  userId: integer('user_id').notNull().references(() => users.id, { onDelete: 'cascade' }),
+  mission: text('mission').notNull(),
+  period: text('period').notNull(),
+  xp: integer('xp').notNull(),
+  claimedAt: timestamp('claimed_at').defaultNow().notNull(),
+}, (table) => [
+  uniqueIndex('adventure_mission_claims_unique').on(table.userId, table.mission, table.period),
 ])
