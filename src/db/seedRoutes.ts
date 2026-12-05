@@ -14,7 +14,7 @@ import { generateRoute } from '../services/routeGenerator.js'
 
 type LengthCategoryInternal = 'corta' | 'media' | 'larga'
 
-interface RouteDefinition {
+export interface RouteDefinition {
   name: string
   theme: RouteTheme
   lengthCategory: LengthCategoryInternal
@@ -99,11 +99,11 @@ export async function generateWithRetry(definition: RouteDefinition) {
   throw new Error('No se pudo generar la ruta')
 }
 
-async function seedRoutes() {
+export async function seedRoutes(definitions: RouteDefinition[] = DEFINITIONS) {
   // Las 12 rutas se generan de tres en tres: cada una pide muchos tramos a
   // Valhalla y en serie la seed tarda media hora.
   const results: string[] = []
-  const queue = [...DEFINITIONS]
+  const queue = [...definitions]
   const workers = Array.from({ length: 3 }, async () => {
     for (let definition = queue.shift(); definition; definition = queue.shift()) {
       const generated = await generateWithRetry(definition)
