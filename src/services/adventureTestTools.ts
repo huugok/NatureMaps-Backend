@@ -16,9 +16,13 @@ import { CatalogError } from './catalogError.js'
 export const TEST_ACTIONS = ['ruta', 'ruta-rapida', 'ruta-madrugada', 'caza', 'todo', 'reiniciar'] as const
 export type TestAction = (typeof TEST_ACTIONS)[number]
 
-/** Una hora de la mañana de hoy anterior a las 8:00 en València (6:30 en invierno, 7:30 en verano). */
+/**
+ * La última madrugada ya pasada, antes de las 8:00 en València (6:30 en invierno, 7:30 en
+ * verano): la de hoy, o la de ayer si aún no ha llegado (de 0:00 a 6:30 en València).
+ */
 function earlyMorning(now: Date): Date {
-  return new Date(`${localDay(now)}T05:30:00Z`)
+  const today = new Date(`${localDay(now)}T05:30:00Z`)
+  return today <= now ? today : new Date(today.getTime() - 24 * 60 * 60 * 1000)
 }
 
 async function route(userId: number, meters: number, minutes: number, now: Date): Promise<EventResult> {
