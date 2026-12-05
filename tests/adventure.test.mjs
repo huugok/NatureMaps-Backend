@@ -173,7 +173,8 @@ test('modo aventura', async (t) => {
         assert.equal((await request('/aventura/pruebas', { method: 'POST', cookie, body: { action: 'otra' } })).status, 400)
         const early = await request('/aventura/pruebas', { method: 'POST', cookie, body: { action: 'ruta-madrugada' } })
         assert.equal(early.status, 200, JSON.stringify(early.body))
-        assert.ok(early.body.newAchievements.includes('madrugador'), JSON.stringify(early.body.newAchievements))
+        // Entre las 0:00 y las 8:00 de València cualquier ruta anterior ya cuenta como madrugadora.
+        assert.ok(early.body.state.achievements.find((a) => a.id === 'madrugador').unlocked, JSON.stringify(early.body.newAchievements))
 
         const all = await request('/aventura/pruebas', { method: 'POST', cookie, body: { action: 'todo' } })
         const locked = all.body.state.achievements.filter((a) => !a.pending && !a.unlocked).map((a) => a.id)
