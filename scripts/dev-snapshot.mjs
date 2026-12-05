@@ -6,7 +6,7 @@
 // desvía el driver de Neon a esa base en memoria. No consulta Neon ni descarga
 // nada del geoportal: arranca con las 15 tablas y los 436.766 filas del día en
 // que se generó el snapshot, más las migraciones posteriores (usuarios, clases y
-// condiciones del login) y una clase de demostración. Para actualizarlo: npm run db:snapshot.
+// condiciones del login, modo aventura) y una clase de demostración. Para actualizarlo: npm run db:snapshot.
 import { readFile } from 'node:fs/promises'
 import { startFixtureDatabase } from '../tests/support/pglite.mjs'
 
