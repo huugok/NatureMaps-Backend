@@ -1,5 +1,6 @@
 import type { Request, Response } from 'express'
 import * as adventure from '../services/adventure.js'
+import * as captures from '../services/adventureCaptures.js'
 import type { SessionUser } from '../services/auth.js'
 import { handle, sendError } from './params.js'
 
@@ -46,3 +47,12 @@ export const postEvent = action((userId, req) => adventure.addEvent(userId, body
 
 /** POST /aventura/misiones/:code/recoger — cobra una misión completada. */
 export const postClaim = action((userId, req) => adventure.claimMission(userId, req.params.code))
+
+/** GET /aventura/catalogo — catálogo del juego (NM-29) con lo cazado y la energía del día. */
+export const getCatalog = action((userId) => captures.playerCatalog(userId))
+
+/** POST /aventura/capturas — apunta una especie identificada con la cámara. */
+export const postCapture = action((userId, req) => captures.capture(userId, body(req)))
+
+/** GET /aventura/cerca?lat=&lon= — especie del catálogo sin cazar más cercana. */
+export const getNearby = action((userId, req) => captures.nearbyTarget(userId, req.query as Record<string, unknown>))

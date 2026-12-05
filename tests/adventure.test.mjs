@@ -4,7 +4,7 @@ import test from 'node:test'
 import { startFixtureDatabase } from './support/pglite.mjs'
 
 // Modo aventura: perfil de jugador, eventos con XP, logros, misiones y premios.
-// Sin la caza de especies (NM-29): sus logros y misiones salen como pendientes.
+// Con la caza de especies (NM-29): catálogo de 120, energía diaria y capturas.
 
 test('modo aventura', async (t) => {
   const { pg, restore } = await startFixtureDatabase()
@@ -37,18 +37,18 @@ test('modo aventura', async (t) => {
       assert.equal((await request('/aventura/estado')).status, 401)
     })
 
-    await t.test('sin perfil devuelve el estado vacío y la caza pendiente', async () => {
+    await t.test('sin perfil devuelve el estado vacío con la caza activa', async () => {
       const res = await request('/aventura/estado', { cookie })
       assert.equal(res.status, 200)
       assert.equal(res.body.profile, null)
       assert.equal(res.body.level, 1)
       assert.equal(res.body.xp, 0)
-      assert.equal(res.body.capturesEnabled, false)
+      assert.equal(res.body.capturesEnabled, true)
       assert.equal(res.body.achievements.length, 10)
-      assert.ok(res.body.achievements.find((a) => a.id === 'cazador').pending)
+      assert.ok(!res.body.achievements.find((a) => a.id === 'cazador').pending)
       assert.ok(!res.body.achievements.find((a) => a.id === 'explorador').pending)
       assert.equal(res.body.missions.length, 11)
-      assert.ok(res.body.missions.find((m) => m.id === 'caza-5').pending)
+      assert.ok(!res.body.missions.find((m) => m.id === 'caza-5').pending)
       assert.equal(res.body.rewards.length, 11)
       assert.ok(res.body.rewards.every((r) => !r.unlocked))
     })

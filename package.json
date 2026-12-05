@@ -8,7 +8,7 @@
     "dev:local": "tsx scripts/dev-local.mjs",
     "dev:snapshot": "tsx scripts/dev-snapshot.mjs",
     "build": "tsc",
-    "test:aventura": "tsx --test tests/adventure.test.mjs",
+    "test:aventura": "tsx --test tests/adventure.test.mjs tests/adventure-captures.test.mjs",
     "test": "npm run test:catalog && npm run test:pois && npm run test:profiles && npm run test:routes && npm run test:routes:offline && npm run test:zonas-verdes && npm run test:lookup && npm run test:nombres && npm run test:auth && npm run test:aventura",
     "test:catalog": "tsx --test tests/catalog.test.mjs",
     "test:auth": "tsx --test tests/auth.test.mjs",
