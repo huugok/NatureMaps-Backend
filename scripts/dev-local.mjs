@@ -8,6 +8,10 @@
 //   npm run dev:local -- --arboles=14000 (todo el centro: tarda más en arrancar)
 //   npm run dev:local -- --arboles=0     (solo zonas verdes, POIs y artículos)
 //   npm run dev:local -- --zona=campus   (Tarongers y Blasco Ibáñez en vez del centro)
+//   npm run dev:local -- --rutas=0       (sin rutas predefinidas: arranca en segundos)
+//
+// Modo aventura: entra con jugadora@naturemaps.test / naturemaps (progreso a medias) o
+// con tu propia cuenta; en ambos casos la pantalla del modo muestra el panel de pruebas.
 //
 // El arbolado se limita a una zona para que sus parques tengan flora con pocas
 // descargas: el inventario completo son unos 160.000 ejemplares y descargarlo
@@ -111,10 +115,31 @@ await step('Artículos de flora y zonas verdes', async () => `${(await seedEdito
 const { seedDemoClass } = await import('../src/db/seedDemoClass.ts')
 await step('Clase de demostración para el login', seedDemoClass)
 
+// Modo aventura: jugadora con progreso a medias y herramientas de prueba (simular rutas,
+// desbloquear todos los logros, empezar de cero), que solo existen con esta variable.
+process.env.NM_PRUEBAS_AVENTURA = '1'
+const { seedDemoPlayer } = await import('../src/services/adventureTestTools.ts')
+await step('Jugadora de prueba del modo aventura', () => seedDemoPlayer())
+
+// Rutas: las de la base compartida no están aquí y generarlas todas con Valhalla tarda
+// media hora, así que se generan solo las cortas (unos minutos). --rutas=0 las salta.
+const routeCount = option('rutas', 4, 0, 12)
+if (routeCount > 0) {
+  process.env.VALHALLA_URL ||= 'https://valhalla1.openstreetmap.de'
+  const { seedRoutes, DEFINITIONS } = await import('../src/db/seedRoutes.ts')
+  const cortas = DEFINITIONS.filter((d) => d.lengthCategory === 'corta')
+  const wanted = [...cortas, ...DEFINITIONS.filter((d) => d.lengthCategory !== 'corta')].slice(0, routeCount)
+  await step(`Rutas predefinidas (${wanted.length}, con Valhalla; puede tardar unos minutos)`, async () => {
+    const results = await seedRoutes(wanted)
+    return `${results.length} rutas`
+  })
+}
+
 const { app } = await import('../src/app.ts')
 app.listen(port, () => {
   console.log(`\nBackend local en http://localhost:${port} (base en memoria; Ctrl+C para cerrar y descartarla).`)
   console.log('Arranca el frontend con VITE_API_URL apuntando a esta dirección (es el valor por defecto).')
+  console.log('Modo aventura: jugadora@naturemaps.test / naturemaps, con el panel de pruebas activado.')
   if (trees > 0) {
     const otras = Object.keys(ZONAS).filter((nombre) => nombre !== zona)
     console.log(`\nSolo se ha descargado el arbolado del ${zona}: las fichas de parques de fuera saldrán sin`)

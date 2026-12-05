@@ -162,6 +162,46 @@ test('modo aventura', async (t) => {
       assert.equal(student.status, 200)
       assert.equal((await request('/aventura/estado', { cookie: student.cookie })).status, 403)
     })
+
+    await t.test('las herramientas de prueba solo existen en el backend local', async () => {
+      assert.equal((await request('/aventura/estado', { cookie })).body.testTools, false)
+      assert.equal((await request('/aventura/pruebas', { method: 'POST', cookie, body: { action: 'ruta' } })).status, 404)
+
+      process.env.NM_PRUEBAS_AVENTURA = '1'
+      try {
+        assert.equal((await request('/aventura/estado', { cookie })).body.testTools, true)
+        assert.equal((await request('/aventura/pruebas', { method: 'POST', cookie, body: { action: 'otra' } })).status, 400)
+        const early = await request('/aventura/pruebas', { method: 'POST', cookie, body: { action: 'ruta-madrugada' } })
+        assert.equal(early.status, 200, JSON.stringify(early.body))
+        assert.ok(early.body.newAchievements.includes('madrugador'), JSON.stringify(early.body.newAchievements))
+
+        const all = await request('/aventura/pruebas', { method: 'POST', cookie, body: { action: 'todo' } })
+        const locked = all.body.state.achievements.filter((a) => !a.pending && !a.unlocked).map((a) => a.id)
+        assert.deepEqual(locked, [])
+        assert.ok(all.body.newAchievements.includes('secuoya'), JSON.stringify(all.body.newAchievements))
+        assert.ok(all.body.state.level >= 5, String(all.body.state.level))
+
+        const reset = await request('/aventura/pruebas', { method: 'POST', cookie, body: { action: 'reiniciar' } })
+        assert.equal(reset.body.state.profile, null)
+        assert.equal(reset.body.state.xp, 0)
+      } finally {
+        delete process.env.NM_PRUEBAS_AVENTURA
+      }
+    })
+
+    await t.test('la jugadora de demostración llega con progreso a medias', async () => {
+      const { seedDemoPlayer, DEMO_PLAYER } = await import('../src/services/adventureTestTools.ts')
+      const summary = await seedDemoPlayer()
+      assert.match(summary, /nivel 3/)
+      const login = await request('/auth/login', { method: 'POST', body: { email: DEMO_PLAYER.email, password: DEMO_PLAYER.password } })
+      const state = (await request('/aventura/estado', { cookie: login.cookie })).body
+      const unlocked = state.achievements.filter((a) => a.unlocked).map((a) => a.id)
+      assert.deepEqual(unlocked.sort(), ['plantula', 'semilla'])
+      assert.equal(state.profile.guideSeen, false)
+      // Al abrir el modo hoy completa la racha de 7 días.
+      const opened = await request('/aventura/eventos', { method: 'POST', cookie: login.cookie, body: { kind: 'mode_opened' } })
+      assert.ok(opened.body.newAchievements.includes('racha'), JSON.stringify(opened.body))
+    })
   } finally {
     server?.close()
     await restore()
