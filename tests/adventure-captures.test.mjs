@@ -106,6 +106,29 @@ test('caza de especies', async (t) => {
       assert.equal(far.body.target, null)
       assert.equal((await request('/aventura/cerca?lat=abc&lon=1', { cookie })).status, 400)
     })
+
+    await t.test('la caza de prueba (dev:local/dev:snapshot) usa el camino de la cámara', async () => {
+      const other = await request('/auth/registro', { method: 'POST', body: { acceptTerms: true, name: 'Prueba', email: 'prueba-caza@ejemplo.es', password: 'contraseña1' } })
+      await request('/aventura/perfil', { method: 'PUT', cookie: other.cookie, body: { confirm: true, country: 'ES', birthDate: '2000-05-01' } })
+      assert.equal((await request('/aventura/pruebas', { method: 'POST', cookie: other.cookie, body: { action: 'caza' } })).status, 404)
+      process.env.NM_PRUEBAS_AVENTURA = '1'
+      try {
+        const res = await request('/aventura/pruebas', { method: 'POST', cookie: other.cookie, body: { action: 'caza' } })
+        assert.equal(res.status, 200, JSON.stringify(res.body))
+        assert.equal(res.body.recorded, true)
+        assert.equal(res.body.xp, 15)
+        const mission = res.body.state.missions.find((m) => m.id === 'planta-nueva')
+        assert.deepEqual([mission.progress, mission.completed], [1, true])
+        for (let i = 0; i < 4; i++) await request('/aventura/pruebas', { method: 'POST', cookie: other.cookie, body: { action: 'caza' } })
+        const tired = await request('/aventura/pruebas', { method: 'POST', cookie: other.cookie, body: { action: 'caza' } })
+        assert.equal(tired.status, 409)
+        assert.match(tired.body.error, /energía/i)
+        const state = await request('/aventura/estado', { cookie: other.cookie })
+        assert.ok(state.body.missions.find((m) => m.id === 'caza-5').completed)
+      } finally {
+        delete process.env.NM_PRUEBAS_AVENTURA
+      }
+    })
   } finally {
     server?.close()
     await restore()
