@@ -3,7 +3,7 @@ import { db } from '../db/index.js'
 import { adventureEvents, adventureMissionClaims, adventureProfiles, editorialArticles, greenAreas } from '../db/schema.js'
 import { adventureState, recordEvent, requireProfile, saveProfile } from './adventure.js'
 import type { AdventureState, EventResult } from './adventure.js'
-import { capturedSpecies, catalogSpecies } from './adventureCaptures.js'
+import { capture, capturedSpecies, catalogSpecies } from './adventureCaptures.js'
 import { EVENT_XP, localDay, testToolsEnabled } from './adventureRules.js'
 import { register } from './auth.js'
 import { CatalogError } from './catalogError.js'
@@ -13,7 +13,7 @@ import { CatalogError } from './catalogError.js'
 // logros de distancia, Súperveloz o Madrugador. Están apagadas salvo que el proceso
 // arranque con NM_PRUEBAS_AVENTURA=1, que solo pone scripts/dev-local.mjs.
 
-export const TEST_ACTIONS = ['ruta', 'ruta-rapida', 'ruta-madrugada', 'todo', 'reiniciar'] as const
+export const TEST_ACTIONS = ['ruta', 'ruta-rapida', 'ruta-madrugada', 'caza', 'todo', 'reiniciar'] as const
 export type TestAction = (typeof TEST_ACTIONS)[number]
 
 /** Una hora de la mañana de hoy anterior a las 8:00 en València (6:30 en invierno, 7:30 en verano). */
@@ -37,11 +37,26 @@ export async function runTestAction(userId: number, action: unknown, now = new D
   }
   await requireProfile(userId)
   if (action === 'todo') return unlockEverything(userId, now)
+  if (action === 'caza') return huntNext(userId, now)
   if (action === 'ruta') return route(userId, 3000, 45, now)
   // Súperveloz: 2 km o más en 20 minutos o menos.
   if (action === 'ruta-rapida') return route(userId, 2500, 15, now)
   // Madrugador: una ruta terminada antes de las 8:00.
   return route(userId, 2000, 30, earlyMorning(now))
+}
+
+/**
+ * Caza simulada: registra, por el mismo camino que la cámara (POST /aventura/capturas), la
+ * primera especie del catálogo que la jugadora aún no tiene. Gasta energía como una caza real,
+ * así que «Caza 5 plantas» y «Descubre una planta nueva» avanzan igual que en la calle.
+ */
+async function huntNext(userId: number, now: Date): Promise<EventResult> {
+  const [catalog, owned] = await Promise.all([catalogSpecies(), capturedSpecies(userId)])
+  const next = catalog.find((s) => !owned.has(String(s.speciesId)))
+  if (!next) throw new CatalogError(409, 'Ya tienes todas las especies del catálogo')
+  const result = await capture(userId, { speciesId: next.speciesId }, now)
+  if (result.status === 'sin-energia') throw new CatalogError(409, 'Sin energía: hoy ya has cazado 5 plantas (vuelve mañana o usa «Empezar de cero»)')
+  return { recorded: result.status === 'registrada', xp: result.xp, newAchievements: result.newAchievements, state: result.state }
 }
 
 /**
