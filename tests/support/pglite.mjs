@@ -17,6 +17,10 @@ export function wireResult(result, query) {
       if (value === null || value === undefined) return null
       if (dataTypeID === 114 || dataTypeID === 3802) return JSON.stringify(value)
       if (typeof value === 'boolean') return value ? 't' : 'f'
+      // Las columnas date llegan como AAAA-MM-DD, igual que desde Neon.
+      if (dataTypeID === 1082 && value instanceof Date) return value.toISOString().slice(0, 10)
+      // timestamp sin zona: Neon lo manda sin «Z» y Drizzle le añade la zona al leerlo.
+      if (dataTypeID === 1114 && value instanceof Date) return value.toISOString().replace('T', ' ').replace('Z', '')
       if (value instanceof Date) return value.toISOString()
       return String(value)
     })),
@@ -55,7 +59,7 @@ export async function startFixtureDatabase(rootDir = DEFAULT_ROOT, options = {})
   if (snapshot) {
     // El snapshot versionado no trae las migraciones posteriores a su captura:
     // origen/user_id de las rutas (0010/0011, idempotentes) y usuarios, clases y
-    // condiciones del login (0012/0013, que no lo son: solo se aplican si faltan,
+    // condiciones del login y modo aventura (0012/0013/0014, que no lo son: solo se aplican si faltan,
     // por si el snapshot se regenera ya con ellas).
     for (const tag of ['0010_route_ownership', '0011_route_user_origin']) {
       await pg.exec(await readFile(new URL(`drizzle/${tag}.sql`, base), 'utf8'))
@@ -63,6 +67,7 @@ export async function startFixtureDatabase(rootDir = DEFAULT_ROOT, options = {})
     const pending = [
       ['0012_usuarios_clases', "select to_regclass('public.classes') is not null as applied"],
       ['0013_condiciones', "select exists (select 1 from information_schema.columns where table_schema = 'public' and table_name = 'users' and column_name = 'terms_accepted_at') as applied"],
+      ['0014_modo_aventura', "select to_regclass('public.adventure_events') is not null as applied"],
     ]
     for (const [tag, check] of pending) {
       const { rows } = await pg.query(check)
