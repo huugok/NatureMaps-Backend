@@ -184,6 +184,44 @@ test('caza de especies', async (t) => {
       assert.equal((await request('/aventura/misiones/ruta-botanica/recoger', { method: 'POST', cookie: user.cookie })).status, 409)
       assert.equal((await request('/aventura/estado', { cookie: user.cookie })).body.seeds.packs, 1)
     })
+
+    await t.test('rutas de descubrimiento: 5 plantas por ruta, progreso y un sobre al completarla', async () => {
+      // Las rutas usan plantas con nombre científico real: se añaden al catálogo de pruebas.
+      await pg.query(`insert into species (scientific_name, source) values ('Citrus aurantium','test'),('Phoenix dactylifera','test'),('Olea europaea','test'),('Punica granatum','test'),('Cercis siliquastrum','test')`)
+      const ids = (await pg.query(`select id from species where scientific_name in ('Citrus aurantium','Phoenix dactylifera','Olea europaea','Punica granatum','Cercis siliquastrum') order by id`)).rows.map((r) => r.id)
+      // Les damos más ejemplares que a las 120 de prueba para que entren en el catálogo.
+      await pg.query(`insert into plant_locations (species_id, latitude, longitude, source, external_id, source_url)
+        select s, 39.4699 + k * 0.0001, -0.3763, 'test', 'ruta-' || s || '-' || k, 'https://x' from unnest($1::int[]) s cross join generate_series(1, 200) k`, [ids])
+      ;(await import('../src/services/adventureCaptures.ts')).resetCatalogCache()
+      const user = await request('/auth/registro', { method: 'POST', body: { acceptTerms: true, name: 'Rutas', email: 'rutas@ejemplo.es', password: 'contraseña1' } })
+      await request('/aventura/perfil', { method: 'PUT', cookie: user.cookie, body: { confirm: true, country: 'ES', birthDate: '2000-05-01' } })
+      const list = await request('/aventura/rutas', { cookie: user.cookie })
+      assert.equal(list.status, 200, JSON.stringify(list.body))
+      assert.equal(list.body.routes.length, 5)
+      const casco = list.body.routes.find((r) => r.id === 'casco-antiguo')
+      assert.equal(casco.stops.length, 5)
+      assert.deepEqual([casco.captured, casco.total, casco.completed], [0, 5, false])
+      assert.ok(casco.stops.every((s) => s.latitude !== null))
+
+      // Cazamos las 5 con energía y semillas: la última completa la ruta y da un sobre una sola vez.
+      process.env.NM_PRUEBAS_AVENTURA = '1'
+      try {
+        for (const id of ids.slice(0, 4)) assert.equal((await request('/aventura/capturas', { method: 'POST', cookie: user.cookie, body: { speciesId: id } })).body.status, 'registrada')
+        const mid = await request('/aventura/rutas', { cookie: user.cookie })
+        assert.equal(mid.body.routes.find((r) => r.id === 'casco-antiguo').captured, 4)
+        assert.deepEqual((await request('/aventura/estado', { cookie: user.cookie })).body.seeds.packs, 0)
+        // 5ª captura: se acabó la energía diaria (5 al día), pero la quinta aún cabe.
+        const last = await request('/aventura/capturas', { method: 'POST', cookie: user.cookie, body: { speciesId: ids[4] } })
+        assert.equal(last.body.status, 'registrada')
+        assert.deepEqual(last.body.completedRoutes, ['casco-antiguo'])
+        assert.equal(last.body.state.seeds.packs, 1)
+      } finally {
+        delete process.env.NM_PRUEBAS_AVENTURA
+      }
+      const done = await request('/aventura/rutas', { cookie: user.cookie })
+      assert.equal(done.body.routes.find((r) => r.id === 'casco-antiguo').completed, true)
+      assert.equal((await request('/aventura/estado', { cookie: user.cookie })).body.seeds.packs, 1)
+    })
   } finally {
     server?.close()
     await restore()

@@ -91,6 +91,8 @@ async function unlockEverything(userId: number, now: Date): Promise<EventResult>
   add('route_completed', null, daysAgo(now, 1, 10), EVENT_XP.route_completed, 2500, 15)
   add('route_completed', null, earlyMorning(new Date(now.getTime() - 86_400_000)), EVENT_XP.route_completed, 2000, 30)
   await db.insert(adventureEvents).values(rows)
+  // Un sobre de semillas ya ganado: la caza con semillas sale desbloqueada para probarla.
+  await awardPack(user.id, 'demo', now)
   const state = await adventureState(userId, now)
   const had = new Set(before.achievements.filter((a) => a.unlocked).map((a) => a.id))
   const gained = rows.reduce((sum, r) => sum + (r.xp ?? 0), 0)
