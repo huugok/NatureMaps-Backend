@@ -183,7 +183,9 @@ test('modo aventura', async (t) => {
         assert.ok(all.body.state.level >= 5, String(all.body.state.level))
 
         const reset = await request('/aventura/pruebas', { method: 'POST', cookie, body: { action: 'reiniciar' } })
-        assert.equal(reset.body.state.profile, null)
+        // Los datos de la jugadora se conservan (también cómo se la nombra); solo se borra el progreso.
+        assert.ok(reset.body.state.profile, JSON.stringify(reset.body.state))
+        assert.equal(reset.body.state.profile.guideSeen, false)
         assert.equal(reset.body.state.xp, 0)
       } finally {
         delete process.env.NM_PRUEBAS_AVENTURA
