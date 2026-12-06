@@ -1,3 +1,4 @@
+import { buyHint } from '../services/adventureHints.js'
 import type { Request, Response } from 'express'
 import * as adventure from '../services/adventure.js'
 import * as captures from '../services/adventureCaptures.js'
@@ -75,6 +76,9 @@ export const postOpenPack = action((userId) => adventure.openPack(userId))
 
 /** GET /aventura/cerca?lat=&lon= — especie del catálogo sin cazar más cercana. */
 export const getNearby = action((userId, req) => captures.nearbyTarget(userId, req.query as Record<string, unknown>))
+
+/** POST /aventura/pistas — gasta semillas en una pista (dirección, zona o ubicación exacta) de una planta sin cazar. */
+export const postHint = action((userId, req) => buyHint(userId, body(req)))
 
 /** POST /aventura/pruebas — simula rutas o desbloquea logros (solo en el backend local). */
 export const postTest = action((userId, req) => runTestAction(userId, body(req).action))
