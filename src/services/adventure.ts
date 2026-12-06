@@ -3,9 +3,9 @@ import { db } from '../db/index.js'
 import { adventureEvents, adventureMissionClaims, adventureProfiles, editorialArticles, greenAreas } from '../db/schema.js'
 import { CatalogError } from './catalogError.js'
 import {
-  ACHIEVEMENTS, CAPTURES_ENABLED, EVENT_KINDS, EVENT_XP, MISSIONS, REWARDS,
-  isoWeek, levelFromXp, localDay, localHour, longestStreak, periodKey,
-  type EventKind, type PeriodStats, type RewardType, type Stats, testToolsEnabled,
+  ACHIEVEMENTS, BONUS_CHANCE, BONUS_SEEDS, CAPTURES_ENABLED, EVENT_KINDS, EVENT_XP, MISSIONS, PACK_MISSIONS, REWARDS, SEEDS_PER_PACK,
+  isoWeek, levelFromXp, localDay, localHour, longestStreak, periodKey, seedsFromEvents,
+  type EventKind, type PeriodStats, type RewardType, type SeedsView, type Stats, testToolsEnabled,
 } from './adventureRules.js'
 
 // Modo aventura: perfil del jugador, eventos que dan XP, logros, misiones y premios.
@@ -63,6 +63,8 @@ export interface AdventureState {
   missions: MissionView[]
   rewards: RewardView[]
   capturesEnabled: boolean
+  /** Sobres y semillas de la caza con zona brillante. */
+  seeds: SeedsView
   /** Hay herramientas de prueba (solo en el backend local). */
   testTools: boolean
 }
@@ -177,6 +179,7 @@ export async function adventureState(userId: number, now = new Date()): Promise<
     missions,
     rewards,
     capturesEnabled: CAPTURES_ENABLED,
+    seeds: seedsFromEvents(events),
     testTools: testToolsEnabled(),
   }
 }
@@ -358,8 +361,40 @@ export async function claimMission(userId: number, code: unknown, now = new Date
   if (mission.pending) throw new CatalogError(409, 'Esta misión todavía no está disponible')
   if (mission.claimed) throw new CatalogError(409, 'Ya has recogido esta misión')
   if (!mission.completed) throw new CatalogError(409, 'Todavía no has completado esta misión')
-  await db.insert(adventureMissionClaims)
-    .values({ userId, mission: rule.id, period: periodKey(rule.period, localDay(now)), xp: rule.xp, claimedAt: now })
+  const period = periodKey(rule.period, localDay(now))
+  const inserted = await db.insert(adventureMissionClaims)
+    .values({ userId, mission: rule.id, period, xp: rule.xp, claimedAt: now })
     .onConflictDoNothing()
+    .returning({ mission: adventureMissionClaims.mission })
+  // Las misiones fáciles dan además un sobre de semillas (una vez por misión y periodo).
+  if (inserted.length > 0 && (PACK_MISSIONS as readonly string[]).includes(rule.id)) await awardPack(userId, `${rule.id}:${period}`, now)
   return adventureState(userId, now)
+}
+
+/** Da un sobre de semillas sin abrir. El mismo `ref` no da dos sobres. */
+export async function awardPack(userId: number, ref: string, now: Date): Promise<boolean> {
+  const [existing] = await db.select({ id: adventureEvents.id }).from(adventureEvents)
+    .where(and(eq(adventureEvents.userId, userId), eq(adventureEvents.kind, 'seed_pack'), eq(adventureEvents.ref, ref))).limit(1)
+  if (existing) return false
+  await db.insert(adventureEvents).values({ userId, kind: 'seed_pack', ref, amount: 0, xp: 0, day: localDay(now), createdAt: now })
+  return true
+}
+
+export interface PackOpened {
+  /** Semillas que ha dado este sobre. */
+  seeds: number
+  /** Tocó un extra de suerte. */
+  bonus: boolean
+  state: AdventureState
+}
+
+/** POST /aventura/sobres/abrir — abre un sobre y suma sus semillas. */
+export async function openPack(userId: number, now = new Date(), random: () => number = Math.random): Promise<PackOpened> {
+  await requireProfile(userId)
+  const before = await adventureState(userId, now)
+  if (before.seeds.packs === 0) throw new CatalogError(409, 'No tienes ningún sobre sin abrir')
+  const bonus = random() < BONUS_CHANCE
+  const seeds = SEEDS_PER_PACK + (bonus ? BONUS_SEEDS : 0)
+  await db.insert(adventureEvents).values({ userId, kind: 'seed_pack_opened', ref: null, amount: seeds, xp: 0, day: localDay(now), createdAt: now })
+  return { seeds, bonus, state: await adventureState(userId, now) }
 }

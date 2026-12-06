@@ -4,7 +4,7 @@ import { adventureEvents, plantLocations, species } from '../db/schema.js'
 import { CatalogError } from './catalogError.js'
 import { adventureState, recordEvent, requireProfile } from './adventure.js'
 import type { AdventureState } from './adventure.js'
-import { EVENT_XP, localDay } from './adventureRules.js'
+import { EVENT_XP, SEEDS_PER_HUNT, localDay } from './adventureRules.js'
 
 // NM-29 · Caza de especies. El catálogo del juego son las 120 especies con más ejemplares
 // en el inventario de Valencia: las que de verdad se pueden encontrar paseando. Cazar una
@@ -29,7 +29,7 @@ export interface Energy {
   max: number
 }
 
-export type CaptureStatus = 'registrada' | 'ya-registrada' | 'fuera-del-catalogo' | 'sin-energia'
+export type CaptureStatus = 'registrada' | 'ya-registrada' | 'fuera-del-catalogo' | 'sin-energia' | 'sin-semillas' | 'no-coincide'
 
 export interface CaptureResult {
   status: CaptureStatus
@@ -74,7 +74,11 @@ export async function capturedSpecies(userId: number): Promise<Map<string, Date>
 
 export async function energy(userId: number, now = new Date()): Promise<Energy> {
   const [row] = await db.select({ used: sql<number>`count(*)::int` }).from(adventureEvents)
-    .where(and(eq(adventureEvents.userId, userId), eq(adventureEvents.kind, 'capture'), eq(adventureEvents.day, localDay(now))))
+    .where(and(
+      eq(adventureEvents.userId, userId), eq(adventureEvents.kind, 'capture'), eq(adventureEvents.day, localDay(now)),
+      // Las capturas pagadas con semillas no gastan la energía diaria.
+      sql`not exists (select 1 from adventure_events s where s.user_id = ${adventureEvents.userId} and s.kind = 'seed_spent' and s.ref = ${adventureEvents.ref})`,
+    ))
   return { left: Math.max(0, DAILY_ENERGY - (row?.used ?? 0)), max: DAILY_ENERGY }
 }
 
@@ -130,6 +134,33 @@ export async function capture(userId: number, body: Record<string, unknown>, now
 
   const recorded = await recordEvent(userId, { kind: 'capture', ref, xp: EVENT_XP.capture }, now)
   return { status: 'registrada', speciesId: id, xp: recorded.xp, newAchievements: recorded.newAchievements, energy: await energy(userId, now), state: recorded.state }
+}
+
+/**
+ * POST /aventura/caza — captura de la caza con semillas. El jugador ha crecido la planta en la zona
+ * brillante y ha hecho la foto: `targetSpeciesId` es la especie del encuentro y la foto se identifica
+ * antes con /plants/identify (`scientificName` o `speciesId`). Solo si coincide se gastan las semillas
+ * (no la energía diaria); si no coincide no se pierde nada.
+ */
+export async function seedCapture(userId: number, body: Record<string, unknown>, now = new Date()): Promise<CaptureResult> {
+  await requireProfile(userId)
+  const target = speciesId(body.targetSpeciesId)
+  const found = await resolveSpecies(body)
+  const result = async (status: CaptureStatus, id: number | null = found): Promise<CaptureResult> => ({
+    status, speciesId: id, xp: 0, newAchievements: [], energy: await energy(userId, now), state: await adventureState(userId, now),
+  })
+
+  const catalog = await catalogSpecies()
+  if (!catalog.some((s) => s.speciesId === target)) return result('fuera-del-catalogo', target)
+  if (found !== target) return result('no-coincide')
+  const ref = String(target)
+  if ((await capturedSpecies(userId)).has(ref)) return result('ya-registrada')
+  const { seeds, unlocked } = (await adventureState(userId, now)).seeds
+  if (!unlocked || seeds < SEEDS_PER_HUNT) return result('sin-semillas')
+
+  await db.insert(adventureEvents).values({ userId, kind: 'seed_spent', ref, amount: SEEDS_PER_HUNT, xp: 0, day: localDay(now), createdAt: now })
+  const recorded = await recordEvent(userId, { kind: 'capture', ref, xp: EVENT_XP.capture }, now)
+  return { status: 'registrada', speciesId: target, xp: recorded.xp, newAchievements: recorded.newAchievements, energy: await energy(userId, now), state: recorded.state }
 }
 
 function coordinate(value: unknown, name: string, min: number, max: number): number {

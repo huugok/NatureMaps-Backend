@@ -1,7 +1,7 @@
 import { eq, sql } from 'drizzle-orm'
 import { db } from '../db/index.js'
 import { adventureEvents, adventureMissionClaims, adventureProfiles, editorialArticles, greenAreas } from '../db/schema.js'
-import { adventureState, recordEvent, requireProfile, saveProfile } from './adventure.js'
+import { adventureState, awardPack, recordEvent, requireProfile, saveProfile } from './adventure.js'
 import type { AdventureState, EventResult } from './adventure.js'
 import { capture, capturedSpecies, catalogSpecies } from './adventureCaptures.js'
 import { EVENT_XP, localDay, testToolsEnabled } from './adventureRules.js'
@@ -13,7 +13,7 @@ import { CatalogError } from './catalogError.js'
 // logros de distancia, Súperveloz o Madrugador. Están apagadas salvo que el proceso
 // arranque con NM_PRUEBAS_AVENTURA=1, que solo pone scripts/dev-local.mjs.
 
-export const TEST_ACTIONS = ['ruta', 'ruta-rapida', 'ruta-madrugada', 'caza', 'todo', 'reiniciar'] as const
+export const TEST_ACTIONS = ['ruta', 'ruta-rapida', 'ruta-madrugada', 'caza', 'sobre', 'todo', 'reiniciar'] as const
 export type TestAction = (typeof TEST_ACTIONS)[number]
 
 /**
@@ -42,6 +42,10 @@ export async function runTestAction(userId: number, action: unknown, now = new D
   await requireProfile(userId)
   if (action === 'todo') return unlockEverything(userId, now)
   if (action === 'caza') return huntNext(userId, now)
+  if (action === 'sobre') {
+    await awardPack(userId, `prueba:${now.getTime()}`, now)
+    return { recorded: true, xp: 0, newAchievements: [], state: await adventureState(userId, now) }
+  }
   if (action === 'ruta') return route(userId, 3000, 45, now)
   // Súperveloz: 2 km o más en 20 minutos o menos.
   if (action === 'ruta-rapida') return route(userId, 2500, 15, now)
