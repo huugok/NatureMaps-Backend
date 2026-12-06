@@ -29,14 +29,18 @@ async function route(userId: number, meters: number, minutes: number, now: Date)
   return recordEvent(userId, { kind: 'route_completed', ref: null, amount: meters, minutes, xp: EVENT_XP.route_completed }, now)
 }
 
-/** POST /aventura/pruebas: simula una ruta terminada o deja a la jugadora sin datos. */
+/** POST /aventura/pruebas: simula una ruta terminada o empieza de cero sin borrar sus datos de jugadora. */
 export async function runTestAction(userId: number, action: unknown, now = new Date()): Promise<EventResult> {
   if (!testToolsEnabled()) throw new CatalogError(404, 'Las herramientas de prueba solo están en el backend local')
   if (!TEST_ACTIONS.includes(action as TestAction)) throw new CatalogError(400, 'Acción de prueba no válida')
   if (action === 'reiniciar') {
     await db.delete(adventureMissionClaims).where(eq(adventureMissionClaims.userId, userId))
     await db.delete(adventureEvents).where(eq(adventureEvents.userId, userId))
-    await db.delete(adventureProfiles).where(eq(adventureProfiles.userId, userId))
+    // Se conservan los datos de la jugadora (país, nacimiento y cómo se la nombra: «ella») para no volver a pedirlos;
+    // solo se quitan los premios aplicados y se vuelve a enseñar la guía.
+    await db.update(adventureProfiles)
+      .set({ appliedTitle: null, appliedFrame: null, appliedBackground: null, appliedMelody: null, guideSeen: false })
+      .where(eq(adventureProfiles.userId, userId))
     return { recorded: true, xp: 0, newAchievements: [], state: await adventureState(userId, now) }
   }
   await requireProfile(userId)
