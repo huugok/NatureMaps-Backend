@@ -45,7 +45,27 @@ function selectSpecies(condition: SQL, limit: number, offset: number, language: 
   `)
 }
 
-export async function listSpecies(limit: number, offset: number, language: string, month?: number, region?: string) {
+// La lista pesa unos 500 KB y se pide al abrir cada pantalla; calcularla recorre las ubicaciones de
+// cada especie (varios segundos). Los datos casi no cambian, así que se guarda un minuto.
+const LIST_TTL_MS = 60_000
+const LIST_MAX_ENTRIES = 40
+const listCache = new Map<string, { at: number; value: Promise<unknown> }>()
+
+/** Solo para los tests: olvida las listas guardadas. */
+export function resetSpeciesListCache() { listCache.clear() }
+
+export function listSpecies(limit: number, offset: number, language: string, month?: number, region?: string) {
+  const key = JSON.stringify([limit, offset, language, month ?? null, region ?? null])
+  const hit = listCache.get(key)
+  if (hit && Date.now() - hit.at < LIST_TTL_MS) return hit.value as ReturnType<typeof computeSpeciesList>
+  const value = computeSpeciesList(limit, offset, language, month, region)
+  if (listCache.size >= LIST_MAX_ENTRIES) listCache.delete(listCache.keys().next().value as string)
+  listCache.set(key, { at: Date.now(), value })
+  value.catch(() => listCache.delete(key))
+  return value
+}
+
+async function computeSpeciesList(limit: number, offset: number, language: string, month?: number, region?: string) {
   const condition = month === undefined ? sql`true` : sql`exists (
     select 1 from species_flowering_periods fp where fp.species_id = s.id
     ${region === undefined ? sql`` : sql`and lower(fp.region) = lower(${region})`}
