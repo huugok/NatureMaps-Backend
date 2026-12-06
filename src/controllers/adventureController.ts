@@ -1,6 +1,8 @@
 import type { Request, Response } from 'express'
 import * as adventure from '../services/adventure.js'
 import * as captures from '../services/adventureCaptures.js'
+import { awardRoutePacks, discoveryRoutes } from '../services/adventureRoutes.js'
+import type { CaptureResult } from '../services/adventureCaptures.js'
 import { runTestAction } from '../services/adventureTestTools.js'
 import type { SessionUser } from '../services/auth.js'
 import { handle, sendError } from './params.js'
@@ -53,10 +55,20 @@ export const postClaim = action((userId, req) => adventure.claimMission(userId, 
 export const getCatalog = action((userId) => captures.playerCatalog(userId))
 
 /** POST /aventura/capturas — apunta una especie identificada con la cámara. */
-export const postCapture = action((userId, req) => captures.capture(userId, body(req)))
+export const postCapture = action(async (userId, req) => withRoutePacks(userId, await captures.capture(userId, body(req))))
+
+/** Si la captura completa una ruta de descubrimiento, la ruta da un sobre (una vez) y se avisa. */
+async function withRoutePacks(userId: number, result: CaptureResult): Promise<CaptureResult & { completedRoutes: string[] }> {
+  if (result.status !== 'registrada') return { ...result, completedRoutes: [] }
+  const { routes, state } = await awardRoutePacks(userId)
+  return { ...result, state, completedRoutes: routes }
+}
+
+/** GET /aventura/rutas — las 5 rutas de descubrimiento con su progreso. */
+export const getDiscoveryRoutes = action((userId) => discoveryRoutes(userId).then((routes) => ({ routes })))
 
 /** POST /aventura/caza — captura de la caza con semillas (zona brillante + foto verificada). */
-export const postSeedHunt = action((userId, req) => captures.seedCapture(userId, body(req)))
+export const postSeedHunt = action(async (userId, req) => withRoutePacks(userId, await captures.seedCapture(userId, body(req))))
 
 /** POST /aventura/sobres/abrir — abre un sobre de semillas. */
 export const postOpenPack = action((userId) => adventure.openPack(userId))
