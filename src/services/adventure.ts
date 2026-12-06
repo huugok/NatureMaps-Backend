@@ -371,12 +371,15 @@ export async function claimMission(userId: number, code: unknown, now = new Date
   return adventureState(userId, now)
 }
 
-/** Da un sobre de semillas sin abrir. El mismo `ref` no da dos sobres. */
-export async function awardPack(userId: number, ref: string, now: Date): Promise<boolean> {
+/**
+ * Da un sobre de semillas sin abrir. El mismo `ref` no da dos sobres. Con `seeds` > 0 es una bolsita:
+ * al abrirla da exactamente esas semillas, sin extra de suerte (el `amount` del sobre guarda su tamaño).
+ */
+export async function awardPack(userId: number, ref: string, now: Date, seeds = 0): Promise<boolean> {
   const [existing] = await db.select({ id: adventureEvents.id }).from(adventureEvents)
     .where(and(eq(adventureEvents.userId, userId), eq(adventureEvents.kind, 'seed_pack'), eq(adventureEvents.ref, ref))).limit(1)
   if (existing) return false
-  await db.insert(adventureEvents).values({ userId, kind: 'seed_pack', ref, amount: 0, xp: 0, day: localDay(now), createdAt: now })
+  await db.insert(adventureEvents).values({ userId, kind: 'seed_pack', ref, amount: seeds, xp: 0, day: localDay(now), createdAt: now })
   return true
 }
 
@@ -393,8 +396,16 @@ export async function openPack(userId: number, now = new Date(), random: () => n
   await requireProfile(userId)
   const before = await adventureState(userId, now)
   if (before.seeds.packs === 0) throw new CatalogError(409, 'No tienes ningún sobre sin abrir')
-  const bonus = random() < BONUS_CHANCE
-  const seeds = SEEDS_PER_PACK + (bonus ? BONUS_SEEDS : 0)
+  // Los sobres se abren por orden: el siguiente es el que está en la posición de los ya abiertos.
+  const [packs, opened] = await Promise.all([
+    db.select({ amount: adventureEvents.amount }).from(adventureEvents)
+      .where(and(eq(adventureEvents.userId, userId), eq(adventureEvents.kind, 'seed_pack'))).orderBy(adventureEvents.id),
+    db.select({ id: adventureEvents.id }).from(adventureEvents)
+      .where(and(eq(adventureEvents.userId, userId), eq(adventureEvents.kind, 'seed_pack_opened'))),
+  ])
+  const bag = packs[opened.length]?.amount ?? 0
+  const bonus = bag === 0 && random() < BONUS_CHANCE
+  const seeds = bag > 0 ? bag : SEEDS_PER_PACK + (bonus ? BONUS_SEEDS : 0)
   await db.insert(adventureEvents).values({ userId, kind: 'seed_pack_opened', ref: null, amount: seeds, xp: 0, day: localDay(now), createdAt: now })
   return { seeds, bonus, state: await adventureState(userId, now) }
 }

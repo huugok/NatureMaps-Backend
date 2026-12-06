@@ -156,7 +156,7 @@ test('caza de especies', async (t) => {
       const hunt = (body) => request('/aventura/caza', { method: 'POST', cookie: user.cookie, body })
       const seeds = async () => (await request('/aventura/estado', { cookie: user.cookie })).body.seeds
 
-      assert.deepEqual(await seeds(), { unlocked: false, packs: 0, seeds: 0, perHunt: 5 })
+      assert.deepEqual(await seeds(), { unlocked: false, packs: 0, bags: 0, seeds: 0, perHunt: 5 })
       assert.equal((await request('/aventura/sobres/abrir', { method: 'POST', cookie: user.cookie })).status, 409)
       assert.equal((await hunt({ targetSpeciesId: 20, speciesId: 20 })).body.status, 'sin-semillas')
 
@@ -164,7 +164,7 @@ test('caza de especies', async (t) => {
       try {
         const given = await request('/aventura/pruebas', { method: 'POST', cookie: user.cookie, body: { action: 'sobre' } })
         assert.equal(given.status, 200, JSON.stringify(given.body))
-        assert.deepEqual(given.body.state.seeds, { unlocked: true, packs: 1, seeds: 0, perHunt: 5 })
+        assert.deepEqual(given.body.state.seeds, { unlocked: true, packs: 1, bags: 0, seeds: 0, perHunt: 5 })
       } finally {
         delete process.env.NM_PRUEBAS_AVENTURA
       }
@@ -172,7 +172,7 @@ test('caza de especies', async (t) => {
       const opened = await request('/aventura/sobres/abrir', { method: 'POST', cookie: user.cookie })
       assert.equal(opened.status, 200, JSON.stringify(opened.body))
       assert.ok(opened.body.seeds === 5 || opened.body.seeds === 8)
-      assert.deepEqual(opened.body.state.seeds, { unlocked: true, packs: 0, seeds: opened.body.seeds, perHunt: 5 })
+      assert.deepEqual(opened.body.state.seeds, { unlocked: true, packs: 0, bags: 0, seeds: opened.body.seeds, perHunt: 5 })
       assert.equal((await request('/aventura/sobres/abrir', { method: 'POST', cookie: user.cookie })).status, 409)
 
       // Otra planta distinta a la del encuentro: no coincide y no se pierde nada.
@@ -243,7 +243,7 @@ test('caza de especies', async (t) => {
       }
       const claimed = await request('/aventura/misiones/ruta-botanica/recoger', { method: 'POST', cookie: user.cookie })
       assert.equal(claimed.status, 200, JSON.stringify(claimed.body))
-      assert.deepEqual(claimed.body.seeds, { unlocked: true, packs: 1, seeds: 0, perHunt: 5 })
+      assert.deepEqual(claimed.body.seeds, { unlocked: true, packs: 1, bags: 0, seeds: 0, perHunt: 5 })
       assert.equal((await request('/aventura/misiones/ruta-botanica/recoger', { method: 'POST', cookie: user.cookie })).status, 409)
       assert.equal((await request('/aventura/estado', { cookie: user.cookie })).body.seeds.packs, 1)
     })
@@ -271,26 +271,30 @@ test('caza de especies', async (t) => {
       try {
         const first = await request('/aventura/capturas', { method: 'POST', cookie: user.cookie, body: { speciesId: ids[0] } })
         assert.equal(first.body.status, 'registrada')
-        // Cada planta de una ruta encontrada por primera vez regala una bolsita de 3 semillas y desbloquea la caza.
+        // Cada planta de una ruta encontrada por primera vez regala una bolsita (sobre pequeño) de 3 semillas.
         assert.equal(first.body.seedsGifted, 3)
-        assert.deepEqual([first.body.state.seeds.seeds, first.body.state.seeds.unlocked], [3, true])
+        assert.deepEqual([first.body.state.seeds.packs, first.body.state.seeds.unlocked], [1, true])
         for (const id of ids.slice(1, 4)) assert.equal((await request('/aventura/capturas', { method: 'POST', cookie: user.cookie, body: { speciesId: id } })).body.status, 'registrada')
-        assert.equal((await request('/aventura/estado', { cookie: user.cookie })).body.seeds.seeds, 12)
+        // Las bolsitas se acumulan sin abrir.
+        assert.deepEqual((await request('/aventura/estado', { cookie: user.cookie })).body.seeds.packs, 4)
         const mid = await request('/aventura/rutas', { cookie: user.cookie })
         assert.equal(mid.body.routes.find((r) => r.id === 'casco-antiguo').captured, 4)
-        assert.deepEqual((await request('/aventura/estado', { cookie: user.cookie })).body.seeds.packs, 0)
         // 5ª captura: se acabó la energía diaria (5 al día), pero la quinta aún cabe.
         const last = await request('/aventura/capturas', { method: 'POST', cookie: user.cookie, body: { speciesId: ids[4] } })
         assert.equal(last.body.status, 'registrada')
         assert.deepEqual(last.body.completedRoutes, ['casco-antiguo'])
-        assert.equal(last.body.state.seeds.packs, 1)
-        assert.equal(last.body.state.seeds.seeds, 15)
+        // 5 bolsitas + el sobre de la ruta completada; se abren por orden: 5 bolsitas de 3 y luego el sobre normal.
+        assert.deepEqual([last.body.state.seeds.packs, last.body.state.seeds.bags], [6, 5])
+        for (let i = 0; i < 5; i++) assert.equal((await request('/aventura/sobres/abrir', { method: 'POST', cookie: user.cookie })).body.seeds, 3)
+        const route = await request('/aventura/sobres/abrir', { method: 'POST', cookie: user.cookie })
+        assert.ok([5, 8].includes(route.body.seeds))
+        assert.equal(route.body.state.seeds.packs, 0)
       } finally {
         delete process.env.NM_PRUEBAS_AVENTURA
       }
       const done = await request('/aventura/rutas', { cookie: user.cookie })
       assert.equal(done.body.routes.find((r) => r.id === 'casco-antiguo').completed, true)
-      assert.equal((await request('/aventura/estado', { cookie: user.cookie })).body.seeds.packs, 1)
+      assert.equal((await request('/aventura/estado', { cookie: user.cookie })).body.seeds.packs, 0)
     })
   } finally {
     server?.close()
