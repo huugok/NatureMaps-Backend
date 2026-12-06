@@ -1,5 +1,7 @@
-import { sql } from 'drizzle-orm'
+import { and, eq, sql } from 'drizzle-orm'
 import { db } from '../db/index.js'
+import { adventureEvents } from '../db/schema.js'
+import { SEEDS_PER_ROUTE_FIND, localDay } from './adventureRules.js'
 import { capturedSpecies, catalogSpecies } from './adventureCaptures.js'
 import { adventureState, awardPack, requireProfile } from './adventure.js'
 import type { AdventureState } from './adventure.js'
@@ -101,4 +103,22 @@ export async function awardRoutePacks(userId: number, now = new Date()): Promise
   const given: string[] = []
   for (const route of done) if (await awardPack(userId, `ruta-descubrimiento:${route.id}`, now)) given.push(route.id)
   return { routes: given, state: await adventureState(userId, now) }
+}
+
+/**
+ * Regala una bolsita de SEEDS_PER_ROUTE_FIND semillas la primera vez que el jugador encuentra una planta
+ * de una ruta de descubrimiento, para que nadie se quede sin poder jugar. Devuelve las semillas
+ * regaladas (0 si la planta no es de ninguna ruta o ya la había regalado).
+ */
+export async function awardRouteSeeds(userId: number, speciesId: number | null, now = new Date()): Promise<number> {
+  if (speciesId === null) return 0
+  const ids = await speciesByName()
+  const onRoute = DISCOVERY_ROUTES.some((r) => r.species.some((name) => ids.get(normalize(name)) === speciesId))
+  if (!onRoute) return 0
+  const ref = `bolsita:${speciesId}`
+  const [existing] = await db.select({ id: adventureEvents.id }).from(adventureEvents)
+    .where(and(eq(adventureEvents.userId, userId), eq(adventureEvents.kind, 'seed_gift'), eq(adventureEvents.ref, ref))).limit(1)
+  if (existing) return 0
+  await db.insert(adventureEvents).values({ userId, kind: 'seed_gift', ref, amount: SEEDS_PER_ROUTE_FIND, xp: 0, day: localDay(now), createdAt: now })
+  return SEEDS_PER_ROUTE_FIND
 }

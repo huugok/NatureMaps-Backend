@@ -2,7 +2,7 @@ import { buyHint } from '../services/adventureHints.js'
 import type { Request, Response } from 'express'
 import * as adventure from '../services/adventure.js'
 import * as captures from '../services/adventureCaptures.js'
-import { awardRoutePacks, discoveryRoutes } from '../services/adventureRoutes.js'
+import { awardRoutePacks, awardRouteSeeds, discoveryRoutes } from '../services/adventureRoutes.js'
 import type { CaptureResult } from '../services/adventureCaptures.js'
 import { runTestAction } from '../services/adventureTestTools.js'
 import type { SessionUser } from '../services/auth.js'
@@ -59,10 +59,12 @@ export const getCatalog = action((userId) => captures.playerCatalog(userId))
 export const postCapture = action(async (userId, req) => withRoutePacks(userId, await captures.capture(userId, body(req))))
 
 /** Si la captura completa una ruta de descubrimiento, la ruta da un sobre (una vez) y se avisa. */
-async function withRoutePacks(userId: number, result: CaptureResult): Promise<CaptureResult & { completedRoutes: string[] }> {
-  if (result.status !== 'registrada') return { ...result, completedRoutes: [] }
+async function withRoutePacks(userId: number, result: CaptureResult): Promise<CaptureResult & { completedRoutes: string[]; seedsGifted: number }> {
+  if (result.status !== 'registrada') return { ...result, completedRoutes: [], seedsGifted: 0 }
+  // Cada planta de una ruta que se encuentra por primera vez regala una bolsita de 3 semillas.
+  const seedsGifted = await awardRouteSeeds(userId, result.speciesId)
   const { routes, state } = await awardRoutePacks(userId)
-  return { ...result, state, completedRoutes: routes }
+  return { ...result, state, completedRoutes: routes, seedsGifted }
 }
 
 /** GET /aventura/rutas — las 5 rutas de descubrimiento con su progreso. */

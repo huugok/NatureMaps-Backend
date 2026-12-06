@@ -12,7 +12,7 @@ export const CAPTURES_ENABLED = true
 
 export const EVENT_KINDS = ['mode_opened', 'article_read', 'green_area_visited', 'route_completed'] as const
 /** Eventos que genera el propio servidor (nunca los envía la app): capturas y economía de semillas. */
-export type EventKind = (typeof EVENT_KINDS)[number] | 'capture' | 'seed_pack' | 'seed_pack_opened' | 'seed_spent'
+export type EventKind = (typeof EVENT_KINDS)[number] | 'capture' | 'seed_pack' | 'seed_pack_opened' | 'seed_spent' | 'seed_gift'
 
 /** XP que da cada evento la primera vez que cuenta (los duplicados no dan nada). */
 export const EVENT_XP: Record<EventKind, number> = {
@@ -24,6 +24,7 @@ export const EVENT_XP: Record<EventKind, number> = {
   seed_pack: 0,
   seed_pack_opened: 0,
   seed_spent: 0,
+  seed_gift: 0,
 }
 
 /** XP para pasar del nivel `level` al siguiente: crece 50 por nivel (50, 100, 150…). */
@@ -209,6 +210,8 @@ export const SEEDS_PER_PACK = 5
 export const BONUS_SEEDS = 3
 export const BONUS_CHANCE = 0.2
 export const SEEDS_PER_HUNT = 5
+/** Bolsita que se regala al encontrar por primera vez una planta de una ruta de descubrimiento. */
+export const SEEDS_PER_ROUTE_FIND = 3
 
 export interface SeedsView {
   /** Ya ha ganado algún sobre: la caza con zona brillante está disponible. */
@@ -225,7 +228,8 @@ export interface SeedsView {
 export function seedsFromEvents(events: { kind: string; amount: number }[]): SeedsView {
   const earned = events.filter((e) => e.kind === 'seed_pack').length
   const opened = events.filter((e) => e.kind === 'seed_pack_opened')
-  const gained = opened.reduce((sum, e) => sum + e.amount, 0)
+  const gifts = events.filter((e) => e.kind === 'seed_gift').reduce((sum, e) => sum + e.amount, 0)
+  const gained = opened.reduce((sum, e) => sum + e.amount, 0) + gifts
   const spent = events.filter((e) => e.kind === 'seed_spent').reduce((sum, e) => sum + e.amount, 0)
-  return { unlocked: earned > 0, packs: Math.max(0, earned - opened.length), seeds: Math.max(0, gained - spent), perHunt: SEEDS_PER_HUNT }
+  return { unlocked: earned > 0 || gifts > 0, packs: Math.max(0, earned - opened.length), seeds: Math.max(0, gained - spent), perHunt: SEEDS_PER_HUNT }
 }
