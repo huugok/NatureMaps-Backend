@@ -129,6 +129,61 @@ test('caza de especies', async (t) => {
         delete process.env.NM_PRUEBAS_AVENTURA
       }
     })
+
+    await t.test('sobres de semillas: abrir, cazar con semillas sin gastar energía y no perder nada si falla', async () => {
+      const user = await request('/auth/registro', { method: 'POST', body: { acceptTerms: true, name: 'Semillas', email: 'semillas@ejemplo.es', password: 'contraseña1' } })
+      await request('/aventura/perfil', { method: 'PUT', cookie: user.cookie, body: { confirm: true, country: 'ES', birthDate: '2000-05-01' } })
+      const hunt = (body) => request('/aventura/caza', { method: 'POST', cookie: user.cookie, body })
+      const seeds = async () => (await request('/aventura/estado', { cookie: user.cookie })).body.seeds
+
+      assert.deepEqual(await seeds(), { unlocked: false, packs: 0, seeds: 0, perHunt: 5 })
+      assert.equal((await request('/aventura/sobres/abrir', { method: 'POST', cookie: user.cookie })).status, 409)
+      assert.equal((await hunt({ targetSpeciesId: 20, speciesId: 20 })).body.status, 'sin-semillas')
+
+      process.env.NM_PRUEBAS_AVENTURA = '1'
+      try {
+        const given = await request('/aventura/pruebas', { method: 'POST', cookie: user.cookie, body: { action: 'sobre' } })
+        assert.equal(given.status, 200, JSON.stringify(given.body))
+        assert.deepEqual(given.body.state.seeds, { unlocked: true, packs: 1, seeds: 0, perHunt: 5 })
+      } finally {
+        delete process.env.NM_PRUEBAS_AVENTURA
+      }
+
+      const opened = await request('/aventura/sobres/abrir', { method: 'POST', cookie: user.cookie })
+      assert.equal(opened.status, 200, JSON.stringify(opened.body))
+      assert.ok(opened.body.seeds === 5 || opened.body.seeds === 8)
+      assert.deepEqual(opened.body.state.seeds, { unlocked: true, packs: 0, seeds: opened.body.seeds, perHunt: 5 })
+      assert.equal((await request('/aventura/sobres/abrir', { method: 'POST', cookie: user.cookie })).status, 409)
+
+      // Otra planta distinta a la del encuentro: no coincide y no se pierde nada.
+      const wrong = await hunt({ targetSpeciesId: 20, speciesId: 21 })
+      assert.equal(wrong.body.status, 'no-coincide')
+      assert.equal(wrong.body.state.seeds.seeds, opened.body.seeds)
+
+      // La correcta: se captura, cuesta 5 semillas y la energía diaria queda intacta.
+      const right = await hunt({ targetSpeciesId: 20, speciesId: 20 })
+      assert.equal(right.body.status, 'registrada', JSON.stringify(right.body))
+      assert.equal(right.body.xp, 15)
+      assert.equal(right.body.state.seeds.seeds, opened.body.seeds - 5)
+      assert.equal(right.body.energy.left, 5)
+      assert.equal((await hunt({ targetSpeciesId: 20, speciesId: 20 })).body.status, 'ya-registrada')
+    })
+
+    await t.test('recoger una misión fácil da un sobre (una sola vez)', async () => {
+      const user = await request('/auth/registro', { method: 'POST', body: { acceptTerms: true, name: 'Sobre', email: 'sobre@ejemplo.es', password: 'contraseña1' } })
+      await request('/aventura/perfil', { method: 'PUT', cookie: user.cookie, body: { confirm: true, country: 'ES', birthDate: '2000-05-01' } })
+      process.env.NM_PRUEBAS_AVENTURA = '1'
+      try {
+        await request('/aventura/pruebas', { method: 'POST', cookie: user.cookie, body: { action: 'ruta' } })
+      } finally {
+        delete process.env.NM_PRUEBAS_AVENTURA
+      }
+      const claimed = await request('/aventura/misiones/ruta-botanica/recoger', { method: 'POST', cookie: user.cookie })
+      assert.equal(claimed.status, 200, JSON.stringify(claimed.body))
+      assert.deepEqual(claimed.body.seeds, { unlocked: true, packs: 1, seeds: 0, perHunt: 5 })
+      assert.equal((await request('/aventura/misiones/ruta-botanica/recoger', { method: 'POST', cookie: user.cookie })).status, 409)
+      assert.equal((await request('/aventura/estado', { cookie: user.cookie })).body.seeds.packs, 1)
+    })
   } finally {
     server?.close()
     await restore()

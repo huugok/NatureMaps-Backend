@@ -11,7 +11,8 @@
 export const CAPTURES_ENABLED = true
 
 export const EVENT_KINDS = ['mode_opened', 'article_read', 'green_area_visited', 'route_completed'] as const
-export type EventKind = (typeof EVENT_KINDS)[number] | 'capture'
+/** Eventos que genera el propio servidor (nunca los envía la app): capturas y economía de semillas. */
+export type EventKind = (typeof EVENT_KINDS)[number] | 'capture' | 'seed_pack' | 'seed_pack_opened' | 'seed_spent'
 
 /** XP que da cada evento la primera vez que cuenta (los duplicados no dan nada). */
 export const EVENT_XP: Record<EventKind, number> = {
@@ -20,6 +21,9 @@ export const EVENT_XP: Record<EventKind, number> = {
   green_area_visited: 20,
   route_completed: 40,
   capture: 15,
+  seed_pack: 0,
+  seed_pack_opened: 0,
+  seed_spent: 0,
 }
 
 /** XP para pasar del nivel `level` al siguiente: crece 50 por nivel (50, 100, 150…). */
@@ -193,4 +197,35 @@ export function longestStreak(days: string[]): number {
 /** Herramientas de prueba (POST /aventura/pruebas): solo con NM_PRUEBAS_AVENTURA=1, que pone dev:local. */
 export function testToolsEnabled(): boolean {
   return process.env.NM_PRUEBAS_AVENTURA === '1'
+}
+
+// --- Sobres de semillas -----------------------------------------------------------------
+// Las misiones fáciles (leer, visitar parques, hacer rutas) dan un sobre al recogerlas. El primero
+// desbloquea la caza con zona brillante. Cada sobre da SEEDS_PER_PACK semillas y a veces algunas más.
+// Cada caza con semillas gasta SEEDS_PER_HUNT y no gasta la energía diaria.
+
+export const PACK_MISSIONS = ['articulos-2', 'zonas-2', 'rutas-3', 'ruta-botanica'] as const
+export const SEEDS_PER_PACK = 5
+export const BONUS_SEEDS = 3
+export const BONUS_CHANCE = 0.2
+export const SEEDS_PER_HUNT = 5
+
+export interface SeedsView {
+  /** Ya ha ganado algún sobre: la caza con zona brillante está disponible. */
+  unlocked: boolean
+  /** Sobres sin abrir. */
+  packs: number
+  /** Semillas disponibles. */
+  seeds: number
+  /** Semillas que cuesta cada caza. */
+  perHunt: number
+}
+
+/** Semillas y sobres a partir de los eventos del jugador (son pocas filas por jugador). */
+export function seedsFromEvents(events: { kind: string; amount: number }[]): SeedsView {
+  const earned = events.filter((e) => e.kind === 'seed_pack').length
+  const opened = events.filter((e) => e.kind === 'seed_pack_opened')
+  const gained = opened.reduce((sum, e) => sum + e.amount, 0)
+  const spent = events.filter((e) => e.kind === 'seed_spent').reduce((sum, e) => sum + e.amount, 0)
+  return { unlocked: earned > 0, packs: Math.max(0, earned - opened.length), seeds: Math.max(0, gained - spent), perHunt: SEEDS_PER_HUNT }
 }

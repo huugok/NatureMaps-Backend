@@ -55,6 +55,12 @@ export const getCatalog = action((userId) => captures.playerCatalog(userId))
 /** POST /aventura/capturas — apunta una especie identificada con la cámara. */
 export const postCapture = action((userId, req) => captures.capture(userId, body(req)))
 
+/** POST /aventura/caza — captura de la caza con semillas (zona brillante + foto verificada). */
+export const postSeedHunt = action((userId, req) => captures.seedCapture(userId, body(req)))
+
+/** POST /aventura/sobres/abrir — abre un sobre de semillas. */
+export const postOpenPack = action((userId) => adventure.openPack(userId))
+
 /** GET /aventura/cerca?lat=&lon= — especie del catálogo sin cazar más cercana. */
 export const getNearby = action((userId, req) => captures.nearbyTarget(userId, req.query as Record<string, unknown>))
 
