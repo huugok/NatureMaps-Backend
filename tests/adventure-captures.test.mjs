@@ -169,6 +169,49 @@ test('caza de especies', async (t) => {
       assert.equal((await hunt({ targetSpeciesId: 20, speciesId: 20 })).body.status, 'ya-registrada')
     })
 
+    await t.test('pistas con semillas: dirección, zona y ubicación exacta cuestan semillas', async () => {
+      const user = await request('/auth/registro', { method: 'POST', body: { acceptTerms: true, name: 'Pistas', email: 'pistas@ejemplo.es', password: 'contraseña1' } })
+      await request('/aventura/perfil', { method: 'PUT', cookie: user.cookie, body: { confirm: true, country: 'ES', birthDate: '2000-05-01' } })
+      const hint = (body) => request('/aventura/pistas', { method: 'POST', cookie: user.cookie, body })
+
+      // Sin semillas no hay pistas.
+      assert.equal((await hint({ speciesId: 20, level: 'zona' })).status, 409)
+
+      process.env.NM_PRUEBAS_AVENTURA = '1'
+      try {
+        await request('/aventura/pruebas', { method: 'POST', cookie: user.cookie, body: { action: 'sobre' } })
+      } finally {
+        delete process.env.NM_PRUEBAS_AVENTURA
+      }
+      const opened = await request('/aventura/sobres/abrir', { method: 'POST', cookie: user.cookie })
+      const start = opened.body.seeds
+
+      assert.equal((await hint({ speciesId: 20, level: 'otra' })).status, 400)
+      assert.equal((await hint({ speciesId: 20, level: 'direccion' })).status, 400, 'la dirección necesita dónde está la jugadora')
+      const direction = await hint({ speciesId: 20, level: 'direccion', latitude: 39.47, longitude: -0.376 })
+      assert.equal(direction.status, 200, JSON.stringify(direction.body))
+      assert.ok(direction.body.hint.bearing >= 0 && direction.body.hint.bearing <= 360)
+      assert.ok(direction.body.hint.distanceMeters % 100 === 0)
+      assert.equal(direction.body.state.seeds.seeds, start - 1)
+
+      const zone = await hint({ speciesId: 20, level: 'zona' })
+      assert.equal(zone.status, 200, JSON.stringify(zone.body))
+      assert.equal(zone.body.hint.zone.radiusMeters, 250)
+      assert.equal(zone.body.hint.exact, undefined)
+      assert.equal(zone.body.state.seeds.seeds, start - 3)
+
+      const exact = await hint({ speciesId: 20, level: 'exacta' })
+      if (start - 3 >= 4) {
+        assert.equal(exact.status, 200)
+        assert.equal(typeof exact.body.hint.exact.latitude, 'number')
+        assert.equal(exact.body.state.seeds.seeds, start - 7)
+      } else {
+        assert.equal(exact.status, 409)
+      }
+      // Cazar sigue costando lo mismo: una planta ya cazada no admite pista.
+      assert.equal((await hint({ speciesId: 999999, level: 'zona' })).status, 404)
+    })
+
     await t.test('recoger una misión fácil da un sobre (una sola vez)', async () => {
       const user = await request('/auth/registro', { method: 'POST', body: { acceptTerms: true, name: 'Sobre', email: 'sobre@ejemplo.es', password: 'contraseña1' } })
       await request('/aventura/perfil', { method: 'PUT', cookie: user.cookie, body: { confirm: true, country: 'ES', birthDate: '2000-05-01' } })
