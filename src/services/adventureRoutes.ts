@@ -1,7 +1,6 @@
-import { and, eq, sql } from 'drizzle-orm'
+import { sql } from 'drizzle-orm'
 import { db } from '../db/index.js'
-import { adventureEvents } from '../db/schema.js'
-import { SEEDS_PER_ROUTE_FIND, localDay } from './adventureRules.js'
+import { SEEDS_PER_ROUTE_FIND } from './adventureRules.js'
 import { capturedSpecies, catalogSpecies } from './adventureCaptures.js'
 import { adventureState, awardPack, requireProfile } from './adventure.js'
 import type { AdventureState } from './adventure.js'
@@ -106,19 +105,14 @@ export async function awardRoutePacks(userId: number, now = new Date()): Promise
 }
 
 /**
- * Regala una bolsita de SEEDS_PER_ROUTE_FIND semillas la primera vez que el jugador encuentra una planta
- * de una ruta de descubrimiento, para que nadie se quede sin poder jugar. Devuelve las semillas
- * regaladas (0 si la planta no es de ninguna ruta o ya la había regalado).
+ * Regala una bolsita de SEEDS_PER_ROUTE_FIND semillas (un sobre pequeño que se abre desde «Mi aventura»)
+ * la primera vez que el jugador encuentra una planta de una ruta de descubrimiento, para que nadie se
+ * quede sin poder jugar. Devuelve las semillas de la bolsita (0 si la planta no es de ninguna ruta o ya la regaló).
  */
 export async function awardRouteSeeds(userId: number, speciesId: number | null, now = new Date()): Promise<number> {
   if (speciesId === null) return 0
   const ids = await speciesByName()
   const onRoute = DISCOVERY_ROUTES.some((r) => r.species.some((name) => ids.get(normalize(name)) === speciesId))
   if (!onRoute) return 0
-  const ref = `bolsita:${speciesId}`
-  const [existing] = await db.select({ id: adventureEvents.id }).from(adventureEvents)
-    .where(and(eq(adventureEvents.userId, userId), eq(adventureEvents.kind, 'seed_gift'), eq(adventureEvents.ref, ref))).limit(1)
-  if (existing) return 0
-  await db.insert(adventureEvents).values({ userId, kind: 'seed_gift', ref, amount: SEEDS_PER_ROUTE_FIND, xp: 0, day: localDay(now), createdAt: now })
-  return SEEDS_PER_ROUTE_FIND
+  return (await awardPack(userId, `bolsita:${speciesId}`, now, SEEDS_PER_ROUTE_FIND)) ? SEEDS_PER_ROUTE_FIND : 0
 }
