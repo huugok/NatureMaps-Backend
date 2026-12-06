@@ -1,6 +1,6 @@
-import { eq, sql } from 'drizzle-orm'
+import { and, eq, inArray, isNotNull, sql } from 'drizzle-orm'
 import { db } from '../db/index.js'
-import { adventureEvents, adventureMissionClaims, adventureProfiles, editorialArticles, greenAreas } from '../db/schema.js'
+import { adventureEvents, adventureMissionClaims, adventureProfiles, editorialArticles, greenAreas, speciesEnrichments } from '../db/schema.js'
 import { adventureState, awardPack, recordEvent, requireProfile, saveProfile } from './adventure.js'
 import type { AdventureState, EventResult } from './adventure.js'
 import { capture, capturedSpecies, catalogSpecies } from './adventureCaptures.js'
@@ -58,12 +58,25 @@ export async function runTestAction(userId: number, action: unknown, now = new D
 }
 
 /**
+ * Especies del catálogo que tienen foto. Las pruebas solo marcan como cazadas estas: una
+ * cazada sin foto sale en Mi colección como un hueco en blanco y parece un fallo.
+ */
+async function catalogWithPhoto() {
+  const catalog = await catalogSpecies()
+  if (catalog.length === 0) return catalog
+  const rows = await db.selectDistinct({ id: speciesEnrichments.speciesId }).from(speciesEnrichments)
+    .where(and(inArray(speciesEnrichments.speciesId, catalog.map((s) => s.speciesId)), isNotNull(speciesEnrichments.imageUrl)))
+  const ok = new Set(rows.map((r) => r.id))
+  return catalog.filter((s) => ok.has(s.speciesId))
+}
+
+/**
  * Caza simulada: registra, por el mismo camino que la cámara (POST /aventura/capturas), la
  * primera especie del catálogo que la jugadora aún no tiene. Gasta energía como una caza real,
  * así que «Caza 5 plantas» y «Descubre una planta nueva» avanzan igual que en la calle.
  */
 async function huntNext(userId: number, now: Date): Promise<EventResult> {
-  const [catalog, owned] = await Promise.all([catalogSpecies(), capturedSpecies(userId)])
+  const [catalog, owned] = await Promise.all([catalogWithPhoto(), capturedSpecies(userId)])
   const next = catalog.find((s) => !owned.has(String(s.speciesId)))
   if (!next) throw new CatalogError(409, 'Ya tienes todas las especies del catálogo')
   const result = await capture(userId, { speciesId: next.speciesId }, now)
@@ -87,8 +100,8 @@ async function unlockEverything(userId: number, now: Date): Promise<EventResult>
     add('article_read', `prueba-${i + 1}`, daysAgo(now, i + 1, 20), EVENT_XP.article_read)
     add('green_area_visited', `prueba-${i + 1}`, daysAgo(now, i + 1, 12), EVENT_XP.green_area_visited)
   }
-  // NM-29: especies del catálogo primero (salen en Mi colección); si no llegan a 120, se completa con especies de prueba.
-  const catalog = (await catalogSpecies()).map((s) => String(s.speciesId))
+  // NM-29: especies del catálogo con foto primero (salen en Mi colección); si no llegan a 120, se completa con especies de prueba.
+  const catalog = (await catalogWithPhoto()).map((s) => String(s.speciesId))
   const owned = await capturedSpecies(userId)
   const refs = [...catalog, ...Array.from({ length: 120 }, (_, i) => `prueba-${i + 1}`)].filter((ref) => !owned.has(ref)).slice(0, Math.max(0, 120 - owned.size))
   refs.forEach((ref, i) => add('capture', ref, daysAgo(now, 1 + (i % 7), 11), EVENT_XP.capture))

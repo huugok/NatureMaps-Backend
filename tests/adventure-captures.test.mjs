@@ -29,6 +29,9 @@ test('caza de especies', async (t) => {
     await pg.query(`insert into plant_locations (species_id, latitude, longitude, source, external_id, source_url)
       select s.id, 39.47 + (s.id * 0.01), -0.37, 'test', s.id || '-' || k, 'https://x'
       from species s cross join lateral generate_series(1, 126 - s.id) k`)
+    // Fotos: las especies 1-110 tienen; la 111-120 del catálogo no (en Mi colección saldrían en blanco).
+    await pg.query(`insert into species_enrichments (species_id, source, language, source_url, extract, image_url, image_source_url, image_author, image_license, image_license_url, image_attribution)
+      select n, 'WIKIPEDIA', 'es', 'https://x', 'Texto', 'https://x/' || n || '.jpg', 'https://x', 'Autora', 'CC BY', 'https://x', 'Autora, CC BY' from generate_series(1, 110) n`)
     // Un ejemplar de la especie 7 a unos 100 m del jugador.
     await pg.query(`insert into plant_locations (species_id, latitude, longitude, source, external_id, source_url) values (7, 39.4709, -0.3763, 'test', 'cerca', 'https://x')`)
 
@@ -125,6 +128,23 @@ test('caza de especies', async (t) => {
         assert.match(tired.body.error, /energía/i)
         const state = await request('/aventura/estado', { cookie: other.cookie })
         assert.ok(state.body.missions.find((m) => m.id === 'caza-5').completed)
+      } finally {
+        delete process.env.NM_PRUEBAS_AVENTURA
+      }
+    })
+
+    await t.test('«Dar todos los premios» solo marca como cazadas las especies que tienen foto', async () => {
+      const user = await request('/auth/registro', { method: 'POST', body: { acceptTerms: true, name: 'Todo', email: 'todo@ejemplo.es', password: 'contraseña1' } })
+      await request('/aventura/perfil', { method: 'PUT', cookie: user.cookie, body: { confirm: true, country: 'ES', birthDate: '2000-05-01' } })
+      process.env.NM_PRUEBAS_AVENTURA = '1'
+      try {
+        const res = await request('/aventura/pruebas', { method: 'POST', cookie: user.cookie, body: { action: 'todo' } })
+        assert.equal(res.status, 200, JSON.stringify(res.body))
+        const catalog = await request('/aventura/catalogo', { cookie: user.cookie })
+        const captured = catalog.body.species.filter((s) => s.captured)
+        assert.equal(captured.length, 110)
+        assert.ok(captured.every((s) => Number(s.scientificName.slice(-3)) <= 110))
+        assert.ok(catalog.body.species.filter((s) => !s.captured).every((s) => Number(s.scientificName.slice(-3)) > 110))
       } finally {
         delete process.env.NM_PRUEBAS_AVENTURA
       }
