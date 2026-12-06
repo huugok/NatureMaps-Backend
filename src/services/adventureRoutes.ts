@@ -33,7 +33,8 @@ export interface DiscoveryStop {
   speciesId: number
   scientificName: string
   captured: boolean
-  /** Ejemplar más cercano al inicio de la ruta; null si la especie no está en la base. */
+  /** Ejemplar más cercano al inicio de la ruta (para «Ver en el mapa»); null si no hay. */
+  locationId: number | null
   latitude: number | null
   longitude: number | null
 }
@@ -63,12 +64,12 @@ async function speciesByName(): Promise<Map<string, number>> {
   return new Map(rows.rows.map((r) => [r.name, Number(r.id)]))
 }
 
-async function nearest(speciesId: number, start: { latitude: number; longitude: number }): Promise<{ latitude: number; longitude: number } | null> {
-  const rows = await db.execute<{ latitude: number; longitude: number }>(sql`
-    select latitude, longitude from plant_locations where species_id = ${speciesId}
+async function nearest(speciesId: number, start: { latitude: number; longitude: number }): Promise<{ id: number; latitude: number; longitude: number } | null> {
+  const rows = await db.execute<{ id: number; latitude: number; longitude: number }>(sql`
+    select id, latitude, longitude from plant_locations where species_id = ${speciesId}
     order by (latitude - ${start.latitude}) ^ 2 + ((longitude - ${start.longitude}) * 0.77) ^ 2 limit 1`)
   const row = rows.rows[0]
-  return row ? { latitude: Number(row.latitude), longitude: Number(row.longitude) } : null
+  return row ? { id: Number(row.id), latitude: Number(row.latitude), longitude: Number(row.longitude) } : null
 }
 
 /** Rutas de descubrimiento con el progreso del jugador. Las especies fuera de catálogo no cuentan. */
@@ -83,7 +84,7 @@ export async function discoveryRoutes(userId: number): Promise<DiscoveryRoute[]>
       const speciesId = ids.get(normalize(scientificName))
       if (speciesId === undefined || !inCatalog.has(speciesId)) continue
       const place = await nearest(speciesId, def.start)
-      stops.push({ speciesId, scientificName, captured: owned.has(String(speciesId)), latitude: place?.latitude ?? null, longitude: place?.longitude ?? null })
+      stops.push({ speciesId, scientificName, captured: owned.has(String(speciesId)), locationId: place?.id ?? null, latitude: place?.latitude ?? null, longitude: place?.longitude ?? null })
     }
     const captured = stops.filter((s) => s.captured).length
     routes.push({ id: def.id, start: def.start, stops, captured, total: stops.length, completed: stops.length > 0 && captured === stops.length })
