@@ -39,9 +39,9 @@ test('login, registro y acceso de alumnos', async (t) => {
     await t.test('registra una cuenta normal y deja la sesión en una cookie httpOnly', async () => {
       const res = await request('/auth/registro', { method: 'POST', body: { acceptTerms: true, name: 'Paseante', email: 'Paseante@Ejemplo.es', password: 'contraseña1' } })
       assert.equal(res.status, 201)
-      assert.deepEqual(res.body.user, { kind: 'user', id: res.body.user.id, name: 'Paseante', email: 'paseante@ejemplo.es', role: 'usuario', mode: null })
+      assert.deepEqual(res.body.user, { kind: 'user', id: res.body.user.id, name: 'Paseante', email: 'paseante@ejemplo.es', role: 'usuario', isAdmin: false, mode: null })
       assert.match(res.setCookie, /^nm_session=[^;]+; Path=\/; Max-Age=\d+; HttpOnly; SameSite=Lax$/)
-      const stored = (await pg.query('select email, password_hash, is_teacher, terms_accepted_at, terms_version from users')).rows[0]
+      const stored = (await pg.query('select email, password_hash, is_teacher, terms_accepted_at, terms_version from users where id = $1', [res.body.user.id])).rows[0]
       assert.equal(stored.email, 'paseante@ejemplo.es')
       assert.match(stored.password_hash, /^scrypt\$/)
       assert.ok(!stored.password_hash.includes('contraseña1'))

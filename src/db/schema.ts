@@ -13,6 +13,7 @@ export const users = pgTable('users', {
   passwordHash: text('password_hash'),
   // Casilla «Soy profesor» del registro: da acceso al modo educativo (el panel llega después).
   isTeacher: boolean('is_teacher').notNull().default(false),
+  isAdmin: boolean('is_admin').notNull().default(false),
   // Último modo elegido (null = aún no ha elegido). Se guarda en la cuenta para que la app
   // abra el mismo modo en cualquier dispositivo. «educativo» solo lo usan profesores.
   mode: text('mode'),
@@ -287,13 +288,13 @@ export const routes = pgTable('routes', {
   // Geometría completa del recorrido (ya decodificada de la polilínea de Valhalla).
   path: jsonb('path').$type<RoutePoint[]>().notNull(),
   generatedAt: timestamp('generated_at', { withTimezone: true }).defaultNow().notNull(),
-  // Sin login hardcodeado: 0=Administración, 1=Predeterminado, 2=Usuario.
-  // Origen «Predeterminado» catálogo, «Administración» propio, «Usuario» editable.
-  // user_id por defecto 1; el usuario actual (2) se pondrá con login.
-  userId: integer('user_id').notNull().default(1),
+  // Propietario real (FK a users): 1 = usuario sistema «Predeterminado» (catálogo,
+  // solo editable por admin); id del usuario autenticado para rutas con origen «Usuario».
+  userId: integer('user_id').notNull().default(1).references(() => users.id, { onDelete: 'cascade' }),
   origin: text('origen').notNull().default('Predeterminado'),
 }, (table) => [
   uniqueIndex('routes_name_unique').on(table.name),
+  index('routes_user_idx').on(table.userId),
   check('routes_theme_check', sql`${table.theme} in ('botanica', 'cultural', 'mixta', 'sponsor')`),
   check('routes_shape_check', sql`${table.shape} in ('circular', 'lineal')`),
   check('routes_length_category_check', sql`${table.lengthCategory} in ('corta', 'media', 'larga')`),
