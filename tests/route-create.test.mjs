@@ -124,6 +124,8 @@ test('POST /routes: creación, propiedad, privacidad, validaciones y errores', a
       const badPayloads = [
         { ...valid, name: '   ' },
         { ...valid, theme: 'invalido' },
+        { ...valid, shape: 'invalida' },
+        { ...valid, shape: 123 },
         { ...valid, description: '' },
         { ...valid, stops: [PALAU] },
         { ...valid, stops: [PALAU, { ...NARANJO, latitude: 120 }] },
@@ -237,6 +239,30 @@ test('POST /routes: creación, propiedad, privacidad, validaciones y errores', a
 
       assert.equal((await api(`/routes/${ownerRouteId}`, { method: 'DELETE', cookie: admin.cookie })).status, 204)
       assert.equal((await api(`/routes/${teacherRouteId}`, { method: 'DELETE', cookie: teacher.cookie })).status, 204)
+    })
+
+    await t.test('201 crea ruta circular cerrando el anillo en Valhalla cuando shape=circular', async () => {
+      valhallaCalls = 0
+      valhallaLocations = []
+      const res = await api('/routes', {
+        method: 'POST',
+        cookie: owner.cookie,
+        body: { ...valid, name: 'Anillo del Turia', shape: 'circular' },
+      })
+      assert.equal(res.status, 201)
+      assert.equal(res.body.shape, 'circular')
+      assert.deepEqual(res.body.stops, [PALAU, NARANJO, JACARANDA])
+      assert.equal(valhallaCalls, 3, '3 paradas circulares = 3 tramos cerrando anillo (4 waypoints)')
+      assert.deepEqual(valhallaLocations, [
+        [{ lat: PALAU.latitude, lon: PALAU.longitude }, { lat: NARANJO.latitude, lon: NARANJO.longitude }],
+        [{ lat: NARANJO.latitude, lon: NARANJO.longitude }, { lat: JACARANDA.latitude, lon: JACARANDA.longitude }],
+        [{ lat: JACARANDA.latitude, lon: JACARANDA.longitude }, { lat: PALAU.latitude, lon: PALAU.longitude }],
+      ])
+
+      const detail = await api(`/routes/${res.body.id}`, { cookie: owner.cookie })
+      assert.equal(detail.status, 200)
+      assert.equal(detail.body.shape, 'circular')
+      assert.equal((await api(`/routes/${res.body.id}`, { method: 'DELETE', cookie: owner.cookie })).status, 204)
     })
 
     await t.test('502 cuando Valhalla falla (sin guardar fila)', async () => {

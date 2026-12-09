@@ -89,6 +89,7 @@ test('PUT /routes/:id y DELETE /routes/:id: validación, auth y propiedad', asyn
     await t.test('nombre/tema/paradas/kind/id/name/speciesId validados (400)', async () => {
       assert.equal((await put(usuarioId, { ...valid, name: '' }, owner.cookie)).status, 400)
       assert.equal((await put(usuarioId, { ...valid, theme: 'otro' }, owner.cookie)).status, 400)
+      assert.equal((await put(usuarioId, { ...valid, shape: 'invalida' }, owner.cookie)).status, 400)
       assert.equal((await put(usuarioId, { ...valid, stops: [STOP(1)] }, owner.cookie)).status, 400)
       assert.equal((await put(usuarioId, { ...valid, stops: [STOP(1), { ...STOP(2), kind: 'x' }] }, owner.cookie)).status, 400)
       assert.equal((await put(usuarioId, { ...valid, stops: [STOP(1), { ...STOP(2), name: ' ' }] }, owner.cookie)).status, 400)
@@ -109,7 +110,7 @@ test('PUT /routes/:id y DELETE /routes/:id: validación, auth y propiedad', asyn
       assert.equal(res.status, 409)
       assert.equal(valhallaCalls, callsBefore)
     })
-    await t.test('shape: circular cierra anillo, lineal no; shape no cambia', async () => {
+    await t.test('shape: mantiene el existente si se omite y actualiza circular/lineal cerrando o abriendo anillo', async () => {
       // routeChain pide tramos en serie; nº de llamadas = waypoints - 1.
       const circ = await insertRoute('Circ', 'Usuario', owner.user.id, 'circular')
       valhallaCalls = 0
@@ -118,12 +119,24 @@ test('PUT /routes/:id y DELETE /routes/:id: validación, auth y propiedad', asyn
       assert.equal(valhallaCalls, valid.stops.length, 'circular: stops + 1 cierre → stops tramos')
       assert.equal((await r1.json()).shape, 'circular')
 
+      valhallaCalls = 0
+      const r1ToLin = await put(circ, { ...valid, name: 'Circular a Lineal', shape: 'lineal' }, owner.cookie)
+      assert.equal(r1ToLin.status, 200)
+      assert.equal(valhallaCalls, valid.stops.length - 1, 'cambio a lineal: sin cierre → stops-1 tramos')
+      assert.equal((await r1ToLin.json()).shape, 'lineal')
+
       const lin = await insertRoute('Lin', 'Usuario', owner.user.id, 'lineal')
       valhallaCalls = 0
       const r2 = await put(lin, { ...valid, name: 'Lineal' }, owner.cookie)
       assert.equal(r2.status, 200)
       assert.equal(valhallaCalls, valid.stops.length - 1, 'lineal: sin cierre → stops-1 tramos')
       assert.equal((await r2.json()).shape, 'lineal')
+
+      valhallaCalls = 0
+      const r2ToCirc = await put(lin, { ...valid, name: 'Lineal a Circular', shape: 'circular' }, owner.cookie)
+      assert.equal(r2ToCirc.status, 200)
+      assert.equal(valhallaCalls, valid.stops.length, 'cambio a circular: cierra anillo → stops tramos')
+      assert.equal((await r2ToCirc.json()).shape, 'circular')
     })
 
     await t.test('DELETE: 204 borra la propia, 403 ajena o catálogo, 404 inexistente', async () => {

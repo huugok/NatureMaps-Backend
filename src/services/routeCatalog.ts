@@ -1,7 +1,7 @@
 import { sql } from 'drizzle-orm'
 import { CatalogError } from './catalogError.js'
 import { db } from '../db/index.js'
-import { routeChain } from './routeGenerator.js'
+import { routeChain, type RouteShape } from './routeGenerator.js'
 import type { SessionUser } from './auth.js'
 import type { RoutePoint, RouteStop } from '../db/schema.js'
 
@@ -99,12 +99,13 @@ export async function getRoute(id: number, viewer?: SessionUser | null) {
   return route && isVisibleTo(route, viewer) ? route : null
 }
 
-/** Tipos aceptados para crear o modificar una ruta propia. La forma no se edita. */
+/** Tipos aceptados para crear o modificar una ruta propia. */
 export type RouteUpdate = {
   name: string
   theme: string
   description: string
   stops: RouteStop[]
+  shape?: RouteShape
 }
 
 function categoryFor(meters: number): string {
@@ -118,6 +119,9 @@ function validateChanges(changes: RouteUpdate) {
   if (typeof changes?.name !== 'string' || !changes.name.trim()) throw new CatalogError(400, 'El nombre es obligatorio')
   if (typeof changes?.theme !== 'string' || !['botanica', 'cultural', 'mixta', 'sponsor'].includes(changes.theme)) {
     throw new CatalogError(400, 'Tema no válido')
+  }
+  if (changes.shape !== undefined && (typeof changes.shape !== 'string' || !['circular', 'lineal'].includes(changes.shape))) {
+    throw new CatalogError(400, 'Forma no válida')
   }
   if (typeof changes?.description !== 'string' || !changes.description.trim()) {
     throw new CatalogError(400, 'La descripción es obligatoria')
@@ -167,7 +171,17 @@ async function editableRoute(id: number, user: SessionUser) {
   return route
 }
 
-/** Crea una ruta lineal con propietario real y calcula el trazado con Valhalla. */
+function waypointsFor(stops: RouteStop[], shape: RouteShape): RoutePoint[] {
+  const coords = stops.map((stop) => ({ latitude: stop.latitude, longitude: stop.longitude }))
+  if (shape !== 'circular') return coords
+  const first = coords[0]!
+  const last = coords[coords.length - 1]!
+  const alreadyClosed = Math.abs(last.latitude - first.latitude) < SAME_COORD_EPS
+    && Math.abs(last.longitude - first.longitude) < SAME_COORD_EPS
+  return alreadyClosed ? coords : [...coords, first]
+}
+
+/** Crea una ruta (lineal o circular) con propietario real y calcula el trazado con Valhalla. */
 export async function createRoute(changes: RouteUpdate, user: SessionUser) {
   if (user.kind !== 'user') throw new CatalogError(403, 'Solo cuentas de usuario pueden crear rutas')
   validateChanges(changes)
@@ -175,7 +189,8 @@ export async function createRoute(changes: RouteUpdate, user: SessionUser) {
   const duplicate = await db.execute<{ id: number }>(sql`select id from routes where name = ${name} limit 1`)
   if (duplicate.rows.length > 0) throw new CatalogError(409, 'Ya existe una ruta con ese nombre')
 
-  const routed = await routeChain(changes.stops.map((stop) => ({ latitude: stop.latitude, longitude: stop.longitude })))
+  const shape: RouteShape = changes.shape ?? 'lineal'
+  const routed = await routeChain(waypointsFor(changes.stops, shape))
   const first = changes.stops[0]!
   const distanceMeters = Math.max(1, routed.distanceMeters)
   const durationSeconds = Math.max(1, routed.durationSeconds)
@@ -184,7 +199,7 @@ export async function createRoute(changes: RouteUpdate, user: SessionUser) {
       name, theme, shape, length_category, distance_meters, duration_seconds,
       start_latitude, start_longitude, description, stops, path, user_id, origen
     ) values (
-      ${name}, ${changes.theme}, 'lineal', ${categoryFor(distanceMeters)},
+      ${name}, ${changes.theme}, ${shape}, ${categoryFor(distanceMeters)},
       ${distanceMeters}, ${durationSeconds}, ${first.latitude}, ${first.longitude},
       ${changes.description.trim()}, ${JSON.stringify(changes.stops)}::jsonb,
       ${JSON.stringify(routed.path)}::jsonb, ${user.id}, 'Usuario'
@@ -197,7 +212,7 @@ export async function createRoute(changes: RouteUpdate, user: SessionUser) {
   return (await findRouteById(createdId))!
 }
 
-/** Guarda los cambios de una ruta: nombre, tema y paradas. El recorrido se
+/** Guarda los cambios de una ruta: nombre, tema, forma y paradas. El recorrido se
  *  recalcula con Valhalla para que el mapa refleje exactamente lo editable. */
 export async function updateRoute(id: number, changes: RouteUpdate, user: SessionUser) {
   const existing = await editableRoute(id, user)
@@ -209,18 +224,15 @@ export async function updateRoute(id: number, changes: RouteUpdate, user: Sessio
   }
 
   const first = changes.stops[0]!
-  const stops = changes.stops.map((stop) => ({ latitude: stop.latitude, longitude: stop.longitude }))
-  // Circular cierra anillo (1ª parada al final); lineal NO. `shape` no cambia.
-  const waypoints = existing.shape === 'lineal'
-    ? stops
-    : [...stops, { latitude: first.latitude, longitude: first.longitude }]
-  const routed = await routeChain(waypoints)
+  const shape: RouteShape = changes.shape ?? (existing.shape as RouteShape)
+  // Circular cierra anillo (1ª parada al final); lineal NO.
+  const routed = await routeChain(waypointsFor(changes.stops, shape))
   const distanceMeters = Math.max(1, routed.distanceMeters)
   const durationSeconds = Math.max(1, routed.durationSeconds)
   try {
     await db.execute(sql`
       update routes set
-        name = ${trimmedName}, theme = ${changes.theme},
+        name = ${trimmedName}, theme = ${changes.theme}, shape = ${shape},
         description = ${changes.description.trim()},
         stops = ${JSON.stringify(changes.stops)}::jsonb,
         path = ${JSON.stringify(routed.path)}::jsonb,
