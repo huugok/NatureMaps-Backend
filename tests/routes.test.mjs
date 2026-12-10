@@ -263,6 +263,99 @@ test('Rutas predefinidas: generador, cliente Valhalla y catálogo', async (t) =>
       }
     })
 
+    await t.test('resuelve imageUrl en GET /routes y GET /routes/:id con prioridad planta -> POI -> fallback', async () => {
+      await pg.exec('delete from routes')
+      await pg.exec('delete from species_enrichments')
+      await pg.exec('delete from species')
+      await pg.exec('delete from pois')
+
+      const insertRoute = async (name, theme, distance, stops) => (await pg.query(
+        `insert into routes (name, theme, shape, length_category, distance_meters,
+          duration_seconds, start_latitude, start_longitude, description, stops, path)
+          values ($1, $2, 'circular', 'corta', $3, 1800, 0, 0, 'Desc', $4::jsonb, $5::jsonb)
+          returning id`,
+        [name, theme, distance, JSON.stringify(stops),
+          JSON.stringify([{ latitude: 0, longitude: 0 }, { latitude: 0.002, longitude: 0.002 }])],
+      )).rows[0].id
+
+      const { app } = await import('../src/app.ts')
+      const server = app.listen(0, '127.0.0.1')
+      await once(server, 'listening')
+      const root = `http://127.0.0.1:${server.address().port}`
+      async function request(path) {
+        const response = await fetch(root + path)
+        return { status: response.status, body: await response.json() }
+      }
+
+      try {
+        // Sin imágenes en BD -> null
+        const emptyId = await insertRoute('Sin fotos', 'cultural', 1000, [
+          { kind: 'poi', id: 999, name: 'Sin foto', latitude: 0, longitude: 0, speciesId: null },
+        ])
+        const emptyList = await request('/routes')
+        assert.equal(emptyList.body.routes[0].imageUrl, null)
+        assert.equal((await request(`/routes/${emptyId}`)).body.imageUrl, null)
+
+        // Insertamos POIs (uno sin foto, otro con foto) y especies con foto
+        const poiNoPhoto = (await pg.query(
+          `insert into pois (source, external_id, name, category, latitude, longitude, source_url)
+           values ('TEST', 'POI-NO', 'POI sin foto', 'monumento', 0, 0, 'https://test/poi-no') returning id`,
+        )).rows[0].id
+        const poiWithPhoto = (await pg.query(
+          `insert into pois (source, external_id, name, category, latitude, longitude, source_url,
+            image_url, image_source_url, image_author, image_license, image_license_url, image_attribution)
+           values ('TEST', 'POI-IMG', 'POI con foto', 'monumento', 0, 0, 'https://test/poi-img',
+            'https://img.test/poi.jpg', 'https://commons.test/poi', 'Autor', 'CC BY', 'https://lic.test', 'Autor CC')
+           returning id`,
+        )).rows[0].id
+
+        const spA = (await pg.query(
+          `insert into species (scientific_name, source) values ('Citrus aurantium', 'TEST') returning id`,
+        )).rows[0].id
+        const spB = (await pg.query(
+          `insert into species (scientific_name, source) values ('Celtis australis', 'TEST') returning id`,
+        )).rows[0].id
+        await pg.query(
+          `insert into species_enrichments (species_id, source, language, source_url, extract,
+            image_url, image_source_url, image_author, image_license, image_license_url, image_attribution)
+           values
+            ($1, 'WIKIPEDIA', 'es', 'https://es.wiki/1', 'Texto', 'https://img.test/naranjo.jpg',
+             'https://commons.test/1', 'Autor', 'CC BY', 'https://lic.test', 'Autor CC'),
+            ($2, 'WIKIPEDIA', 'es', 'https://es.wiki/2', 'Texto', 'https://img.test/almez.jpg',
+             'https://commons.test/2', 'Autor', 'CC BY', 'https://lic.test', 'Autor CC')`,
+          [spA, spB],
+        )
+
+        await pg.exec('delete from routes')
+        const mixtaId = await insertRoute('Mixta', 'mixta', 1100, [
+          { kind: 'poi', id: poiWithPhoto, name: 'POI', latitude: 0, longitude: 0, speciesId: null },
+          { kind: 'planta', id: 1, name: 'Naranjo', latitude: 0, longitude: 0, speciesId: spA },
+          { kind: 'planta', id: 2, name: 'Almez', latitude: 0, longitude: 0, speciesId: spB },
+        ])
+        const culturalPoiId = await insertRoute('Cultural POI', 'cultural', 1200, [
+          { kind: 'poi', id: poiNoPhoto, name: 'POI sin foto', latitude: 0, longitude: 0, speciesId: null },
+          { kind: 'poi', id: poiWithPhoto, name: 'POI con foto', latitude: 0, longitude: 0, speciesId: null },
+        ])
+        const culturalFallbackId = await insertRoute('Cultural fallback', 'cultural', 1300, [
+          { kind: 'poi', id: poiNoPhoto, name: 'POI sin foto', latitude: 0, longitude: 0, speciesId: null },
+        ])
+
+        const all = await request('/routes')
+        assert.equal(all.status, 200)
+        const byId = new Map(all.body.routes.map((r) => [r.id, r]))
+        assert.equal(byId.get(mixtaId).imageUrl, 'https://img.test/naranjo.jpg')
+        assert.equal(byId.get(culturalPoiId).imageUrl, 'https://img.test/poi.jpg')
+        assert.ok(
+          ['https://img.test/naranjo.jpg', 'https://img.test/almez.jpg'].includes(byId.get(culturalFallbackId).imageUrl),
+          'fallback determinista desde species_enrichments',
+        )
+        assert.equal((await request(`/routes/${mixtaId}`)).body.imageUrl, 'https://img.test/naranjo.jpg')
+        assert.equal((await request(`/routes/${culturalPoiId}`)).body.imageUrl, 'https://img.test/poi.jpg')
+      } finally {
+        server.close()
+      }
+    })
+
     assert.ok(valhallaCalls > 0, 'el simulador de Valhalla participó')
   } finally {
     globalThis.fetch = originalFetch

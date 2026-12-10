@@ -33,7 +33,80 @@ type RouteRow = {
 
 // El driver entrega el jsonb ya parseado, así que se usa tal cual.
 
-function routeSummary(row: RouteRow) {
+async function resolveRouteImages(rows: RouteRow[]): Promise<Map<number, string | null>> {
+  if (rows.length === 0) return new Map()
+  const poiIds = [...new Set(
+    rows.flatMap((row) => row.stops)
+      .filter((stop) => stop.kind === 'poi' && typeof stop.id === 'number')
+      .map((stop) => stop.id),
+  )]
+
+  const [speciesResult, poiResult] = await Promise.all([
+    db.execute<{ speciesId: number; imageUrl: string }>(sql`
+      select species_id as "speciesId", image_url as "imageUrl"
+      from species_enrichments
+      where image_url is not null
+      order by species_id,
+        case source when 'WIKIPEDIA' then 0 else 1 end,
+        case language when 'es' then 0 when 'ca' then 1 when 'en' then 2 else 3 end,
+        id
+    `),
+    poiIds.length > 0
+      ? db.execute<{ id: number; imageUrl: string }>(sql`
+          select id, image_url as "imageUrl"
+          from pois
+          where id in (${sql.join(poiIds.map((id) => sql`${id}`), sql`, `)})
+            and image_url is not null
+        `)
+      : Promise.resolve({ rows: [] as Array<{ id: number; imageUrl: string }> }),
+  ])
+
+  const speciesImageById = new Map<number, string>()
+  const fallbackPool: string[] = []
+  const seenFallback = new Set<string>()
+  for (const entry of speciesResult.rows) {
+    if (!speciesImageById.has(entry.speciesId)) speciesImageById.set(entry.speciesId, entry.imageUrl)
+    if (!seenFallback.has(entry.imageUrl)) {
+      seenFallback.add(entry.imageUrl)
+      fallbackPool.push(entry.imageUrl)
+    }
+  }
+
+  const poiImageById = new Map<number, string>()
+  for (const entry of poiResult.rows) poiImageById.set(entry.id, entry.imageUrl)
+
+  const resolved = new Map<number, string | null>()
+  for (const row of rows) {
+    let imageUrl: string | null = null
+    for (const stop of row.stops) {
+      if (stop.kind === 'planta' && stop.speciesId !== null) {
+        const found = speciesImageById.get(stop.speciesId)
+        if (found) {
+          imageUrl = found
+          break
+        }
+      }
+    }
+    if (!imageUrl) {
+      for (const stop of row.stops) {
+        if (stop.kind === 'poi') {
+          const found = poiImageById.get(stop.id)
+          if (found) {
+            imageUrl = found
+            break
+          }
+        }
+      }
+    }
+    if (!imageUrl && fallbackPool.length > 0) {
+      imageUrl = fallbackPool[Math.abs(row.id) % fallbackPool.length]!
+    }
+    resolved.set(row.id, imageUrl)
+  }
+  return resolved
+}
+
+function routeSummary(row: RouteRow, imageUrl: string | null = null) {
   return {
     id: row.id,
     name: row.name,
@@ -47,12 +120,13 @@ function routeSummary(row: RouteRow) {
     stopsCount: row.stopsCount,
     userId: row.userId,
     origin: row.origin,
+    imageUrl,
   }
 }
 
-function routeDetail(row: RouteRow) {
+function routeDetail(row: RouteRow, imageUrl: string | null = null) {
   return {
-    ...routeSummary(row),
+    ...routeSummary(row, imageUrl),
     stops: row.stops,
     path: row.path ?? [],
   }
@@ -73,7 +147,9 @@ async function findRouteById(id: number) {
       user_id as "userId", origen as origin
     from routes where id = ${id} limit 1
   `)).rows[0]
-  return row ? routeDetail(row) : null
+  if (!row) return null
+  const images = await resolveRouteImages([row])
+  return routeDetail(row, images.get(row.id) ?? null)
 }
 
 export async function listRoutes(viewer?: SessionUser | null) {
@@ -91,7 +167,8 @@ export async function listRoutes(viewer?: SessionUser | null) {
       user_id as "userId", origen as origin
     from routes ${where} order by distance_meters asc
   `)
-  return { total: result.rows.length, routes: result.rows.map(routeSummary) }
+  const images = await resolveRouteImages(result.rows)
+  return { total: result.rows.length, routes: result.rows.map((row) => routeSummary(row, images.get(row.id) ?? null)) }
 }
 
 export async function getRoute(id: number, viewer?: SessionUser | null) {
