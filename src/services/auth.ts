@@ -17,6 +17,7 @@ export interface AccountView {
   name: string
   email: string
   role: 'usuario' | 'profesor'
+  isAdmin: boolean
   /** Último modo elegido; null si aún no ha elegido ninguno. */
   mode: Mode | null
 }
@@ -67,9 +68,9 @@ export function classCode(value: unknown): string {
   return code
 }
 
-function accountView(row: { id: number; name: string; email: string; isTeacher: boolean; mode: string | null }): AccountView {
+function accountView(row: { id: number; name: string; email: string; isTeacher: boolean; isAdmin: boolean; mode: string | null }): AccountView {
   const mode = MODES.includes(row.mode as Mode) ? row.mode as Mode : null
-  return { kind: 'user', id: row.id, name: row.name, email: row.email, role: row.isTeacher ? 'profesor' : 'usuario', mode }
+  return { kind: 'user', id: row.id, name: row.name, email: row.email, role: row.isTeacher ? 'profesor' : 'usuario', isAdmin: row.isAdmin, mode }
 }
 
 /** Guarda el modo elegido en la cuenta. El educativo es solo para profesores. */
@@ -102,7 +103,7 @@ export async function register(body: Record<string, unknown>): Promise<AccountVi
   const [created] = await db.insert(users)
     .values({ name, email: address, passwordHash: hash, isTeacher, termsAcceptedAt: new Date(), termsVersion: TERMS_VERSION })
     .onConflictDoNothing({ target: users.email })
-    .returning({ id: users.id, name: users.name, email: users.email, isTeacher: users.isTeacher, mode: users.mode })
+    .returning({ id: users.id, name: users.name, email: users.email, isTeacher: users.isTeacher, isAdmin: users.isAdmin, mode: users.mode })
   if (!created) throw new CatalogError(409, 'Ya existe una cuenta con ese correo electrónico')
   return accountView(created)
 }
