@@ -62,6 +62,7 @@ export async function startFixtureDatabase(rootDir = DEFAULT_ROOT, options = {})
       ['0012_usuarios_clases', "select to_regclass('public.classes') is not null as applied"],
       ['0013_condiciones', "select exists (select 1 from information_schema.columns where table_schema = 'public' and table_name = 'users' and column_name = 'terms_accepted_at') as applied"],
       ['0014_route_owner_admin', "select exists (select 1 from information_schema.columns where table_schema = 'public' and table_name = 'users' and column_name = 'is_admin') as applied"],
+      ['0015_secret_wild_pack', "select to_regclass('public.user_favorites') is not null as applied"],
     ]
     for (const [tag, check] of pending) {
       const { rows } = await pg.query(check)
