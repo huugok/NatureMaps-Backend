@@ -1,6 +1,6 @@
 import { sql } from 'drizzle-orm'
 import type { AnyPgColumn } from 'drizzle-orm/pg-core'
-import { boolean, check, doublePrecision, index, integer, jsonb, pgTable, serial, text, timestamp, uniqueIndex } from 'drizzle-orm/pg-core'
+import { boolean, check, doublePrecision, index, integer, jsonb, pgTable, primaryKey, serial, text, timestamp, uniqueIndex } from 'drizzle-orm/pg-core'
 
 // Cuentas con contraseña: paseantes, jugadores y profesores. Los alumnos no tienen cuenta
 // aquí: entran con el código de su clase y su correo (tabla class_students).
@@ -388,4 +388,52 @@ export const editorialArticles = pgTable('editorial_articles', {
   check('editorial_articles_text_check', sql`length(trim(${table.slug})) > 0 and length(trim(${table.language})) > 0 and length(trim(${table.title})) > 0 and length(trim(${table.summary})) > 0 and length(trim(${table.body})) > 0`),
   check('editorial_articles_topic_check', sql`${table.topic} in ('flora', 'parques', 'jardines', 'paisajismo', 'historia', 'entorno-urbano', 'tradiciones', 'gastronomia')`),
   check('editorial_articles_sources_check', sql`jsonb_typeof(${table.sources}) = 'array' and jsonb_array_length(${table.sources}) > 0`),
+])
+
+// Favoritos guardados por el usuario (plantas, lugares y rutas; sin monumentos).
+export const userFavorites = pgTable('user_favorites', {
+  userId: integer('user_id').notNull().references(() => users.id, { onDelete: 'cascade' }),
+  kind: text('kind').notNull(),
+  itemKey: text('item_key').notNull(),
+  title: text('title').notNull(),
+  subtitle: text('subtitle'),
+  imageUrl: text('image_url'),
+  speciesId: integer('species_id'),
+  scientificName: text('scientific_name'),
+  groupSlug: text('group_slug'),
+  routeId: integer('route_id'),
+  latitude: doublePrecision('latitude'),
+  longitude: doublePrecision('longitude'),
+  savedAt: timestamp('saved_at', { withTimezone: true }).defaultNow().notNull(),
+}, (table) => [
+  primaryKey({ name: 'user_favorites_pk', columns: [table.userId, table.kind, table.itemKey] }),
+  index('user_favorites_user_saved_idx').on(table.userId, table.savedAt),
+  check('user_favorites_kind_check', sql`${table.kind} in ('plant', 'place', 'route')`),
+  check('user_favorites_text_check', sql`length(trim(${table.itemKey})) > 0 and length(trim(${table.title})) > 0`),
+])
+
+// Historial de interacciones del usuario (buscado, identificado, visitado).
+// Clave primaria por (user_id, kind, item_key) para evitar duplicados haciendo upsert.
+export const userHistory = pgTable('user_history', {
+  userId: integer('user_id').notNull().references(() => users.id, { onDelete: 'cascade' }),
+  kind: text('kind').notNull(),
+  itemKey: text('item_key').notNull(),
+  title: text('title').notNull(),
+  subtitle: text('subtitle'),
+  imageUrl: text('image_url'),
+  speciesId: integer('species_id'),
+  scientificName: text('scientific_name'),
+  groupSlug: text('group_slug'),
+  routeId: integer('route_id'),
+  latitude: doublePrecision('latitude'),
+  longitude: doublePrecision('longitude'),
+  interaction: text('interaction').notNull(),
+  context: text('context'),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
+}, (table) => [
+  primaryKey({ name: 'user_history_pk', columns: [table.userId, table.kind, table.itemKey] }),
+  index('user_history_user_updated_idx').on(table.userId, table.updatedAt),
+  check('user_history_kind_check', sql`${table.kind} in ('plant', 'place', 'route')`),
+  check('user_history_interaction_check', sql`${table.interaction} in ('searched', 'identified', 'visited')`),
+  check('user_history_text_check', sql`length(trim(${table.itemKey})) > 0 and length(trim(${table.title})) > 0`),
 ])
