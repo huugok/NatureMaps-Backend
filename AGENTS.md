@@ -325,8 +325,8 @@ para probar la descarga desde el navegador sin cuota ni conexión a Neon.
 
 ### Modo educativo (NM-31 y NM-33)
 
-Panel del profesor y test final. Migraciones `0014_modo_educativo` (curso y ruta de la clase,
-`test_attempts`) y `0015_test_final` (`edu_questions`, `class_test_questions`, publicación del test).
+Panel del profesor y test final. Migraciones `0015_modo_educativo` (curso y ruta de la clase,
+`test_attempts`) y `0016_test_final` (`edu_questions`, `class_test_questions`, publicación del test).
 Si se mezcla con otra rama que también añada migraciones, renumerar y regenerar el journal.
 
 - Profesor (`/classes`, requiere `is_teacher`): `GET /dashboard`, `PATCH /:code` (nombre, curso, ruta, código o
@@ -341,7 +341,7 @@ Si se mezcla con otra rama que también añada migraciones, renumerar y regenera
 - Datos ficticios (`seedDemoEducation.ts`, lo ejecuta `seedDemoClass`): tres clases con alumnos `@naturemaps.test` y
   resultados inventados en `dev:snapshot` y `dev:local`. Solo base en memoria; nunca contra Neon.
 - Los alumnos solo guardan nombre, apellidos y correo; el detalle por alumno es solo para su profesor.
-- Para Neon: `npm run db:migrate` (o pegar `drizzle/0014*.sql` y `0015*.sql` en el editor SQL). No se ha tocado Neon.
+- Para Neon: `npm run db:migrate` (o pegar `drizzle/0015*.sql` y `0016*.sql` en el editor SQL). No se ha tocado Neon.
 
 ### Issue tracker
 

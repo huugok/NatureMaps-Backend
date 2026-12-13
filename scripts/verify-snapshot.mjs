@@ -12,7 +12,9 @@ const { pg, restore } = await startFixtureDatabase(undefined, { snapshot })
 let failures = 0
 try {
   console.log('Recuento de filas:')
-  for (const [table, expected] of Object.entries(meta.filasPorTabla)) {
+  for (const [table, rawExpected] of Object.entries(meta.filasPorTabla)) {
+    // 0014 siembra el usuario sistema id=1 («Predeterminado») sobre el snapshot con 0 usuarios.
+    const expected = table === 'users' && rawExpected === 0 ? 1 : rawExpected
     const rows = await pg.query(`SELECT count(*)::bigint AS total FROM public."${table}"`)
     const actual = Number(rows.rows[0].total)
     if (actual !== expected) failures++
@@ -23,6 +25,7 @@ try {
     ['geometrías GeoJSON', `SELECT count(*)::int AS total FROM green_areas WHERE jsonb_typeof(geometry) = 'object'`, 807],
     ['rutas con path válido', `SELECT count(*)::int AS total FROM routes WHERE jsonb_typeof(path) = 'array' AND jsonb_array_length(path) >= 2`, 13],
     ['rutas catálogo: origen=user_id 1', `SELECT count(*)::int AS total FROM routes WHERE origen = 'Predeterminado' AND user_id = 1`, 13],
+    ['usuario sistema id=1', `SELECT count(*)::int AS total FROM users WHERE id = 1 AND is_admin = false`, 1],
     ['rutas Usuario/Administración', `SELECT count(*)::int AS total FROM routes WHERE origen <> 'Predeterminado'`, 0],
     ['fichas editoriales', `SELECT count(*)::int AS total FROM editorial_articles WHERE length(body) > 0`, 39],
   ]
