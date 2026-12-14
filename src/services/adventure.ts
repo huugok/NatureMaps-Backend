@@ -126,7 +126,8 @@ function periodStats(events: EventRow[], allEvents: EventRow[]): PeriodStats {
     routes: events.filter((e) => e.kind === 'route_completed').length,
     greenAreas: new Set(events.filter((e) => e.kind === 'green_area_visited').map((e) => e.ref)).size,
     articles: events.filter((e) => e.kind === 'article_read').length,
-    captures: CAPTURES_ENABLED ? captures.length : 0,
+    // Las misiones de caza cuentan cualquier planta fotografiada, entre o no en la colección.
+    captures: CAPTURES_ENABLED ? captures.length + events.filter((e) => e.kind === 'photo').length : 0,
     newSpecies: CAPTURES_ENABLED ? captures.filter((e) => e.ref && firstCapture.get(e.ref) === e.id).length : 0,
   }
 }

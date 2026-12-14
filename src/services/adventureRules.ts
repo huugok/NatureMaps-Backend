@@ -12,11 +12,12 @@ export const CAPTURES_ENABLED = true
 
 export const EVENT_KINDS = ['mode_opened', 'article_read', 'green_area_visited', 'route_completed'] as const
 /** Eventos que genera el propio servidor (nunca los envía la app): capturas y economía de semillas. */
-export type EventKind = (typeof EVENT_KINDS)[number] | 'capture' | 'seed_pack' | 'seed_pack_opened' | 'seed_spent'
+export type EventKind = (typeof EVENT_KINDS)[number] | 'capture' | 'photo' | 'seed_pack' | 'seed_pack_opened' | 'seed_spent'
 
 /** XP que da cada evento la primera vez que cuenta (los duplicados no dan nada). */
 export const EVENT_XP: Record<EventKind, number> = {
   mode_opened: 0,
+  photo: 0,
   article_read: 10,
   green_area_visited: 20,
   route_completed: 40,

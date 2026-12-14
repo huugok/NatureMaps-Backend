@@ -69,6 +69,14 @@ test('caza de especies', async (t) => {
       assert.equal((await request('/aventura/capturas', { method: 'POST', cookie, body: {} })).status, 400)
     })
 
+    await t.test('el nombre casa aunque Pl@ntNet añada «×» o el cultivar', async () => {
+      const { matchKey } = await import('../src/services/taxonomyNames.ts')
+      assert.equal(matchKey('Citrus × aurantium'), 'citrus aurantium')
+      assert.equal(matchKey('Citrus x aurantium'), 'citrus aurantium')
+      assert.equal(matchKey("Morus alba 'Fruitless'"), 'morus alba')
+      assert.equal(matchKey('Phoenix dactylifera hembra'), 'phoenix dactylifera')
+    })
+
     await t.test('cazar una especie nueva da XP, gasta energía y avanza las misiones', async () => {
       const res = await request('/aventura/capturas', { method: 'POST', cookie, body: { scientificName: '  especie   001 ' } })
       assert.equal(res.body.status, 'registrada')
@@ -77,7 +85,8 @@ test('caza de especies', async (t) => {
       assert.deepEqual(res.body.energy, { left: 4, max: 5 })
       const mission = res.body.state.missions.find((m) => m.id === 'planta-nueva')
       assert.deepEqual([mission.progress, mission.completed], [1, true])
-      assert.equal(res.body.state.missions.find((m) => m.id === 'caza-5').progress, 1)
+      // Las dos fotos de fuera del catálogo también cuentan para «Caza 5 plantas».
+      assert.equal(res.body.state.missions.find((m) => m.id === 'caza-5').progress, 3)
     })
 
     await t.test('una especie ya registrada no vuelve a contar', async () => {
@@ -96,6 +105,8 @@ test('caza de especies', async (t) => {
       const catalog = await request('/aventura/catalogo', { cookie })
       assert.equal(catalog.body.captured, 5)
       assert.ok(catalog.body.species.find((s) => s.speciesId === 3).captured)
+      assert.deepEqual(catalog.body.photographed.map((s) => s.speciesId), [123, null, 6])
+      assert.equal(catalog.body.photographed[1].scientificName, 'Nerium oleander')
       const state = await request('/aventura/estado', { cookie })
       assert.ok(state.body.missions.find((m) => m.id === 'caza-5').completed)
     })

@@ -2,6 +2,7 @@ import { and, count, desc, eq, gte, inArray, lte, sql } from 'drizzle-orm'
 import { db } from '../db/index.js'
 import { adventureEvents, plantLocations, species } from '../db/schema.js'
 import { CatalogError } from './catalogError.js'
+import { SAME_PLANT, matchKey } from './taxonomyNames.js'
 import { adventureState, recordEvent, requireProfile } from './adventure.js'
 import type { AdventureState } from './adventure.js'
 import { EVENT_XP, SEEDS_PER_HUNT, localDay } from './adventureRules.js'
@@ -9,7 +10,8 @@ import { EVENT_XP, SEEDS_PER_HUNT, localDay } from './adventureRules.js'
 // NM-29 · Caza de especies. El catálogo del juego son las 120 especies con más ejemplares
 // en el inventario de Valencia: las que de verdad se pueden encontrar paseando. Cazar una
 // especie del catálogo que aún no tienes da XP y gasta una de las 5 energías del día.
-// Una planta fuera del catálogo solo se identifica: ni suma ni gasta.
+// Cualquier otra foto (fuera del catálogo, repetida o sin energía) no da XP ni gasta, pero se
+// apunta como evento `photo` para que cuente en las misiones de «Caza N plantas».
 
 export const CATALOG_SIZE = 120
 export const DAILY_ENERGY = 5
@@ -22,6 +24,12 @@ export interface CatalogEntry {
   locations: number
   captured: boolean
   capturedAt: string | null
+}
+
+export interface PhotographedSpecies {
+  /** null si la especie no está en el inventario de Valencia. */
+  speciesId: number | null
+  scientificName: string
 }
 
 export interface Energy {
@@ -83,13 +91,33 @@ export async function energy(userId: number, now = new Date()): Promise<Energy> 
 }
 
 /** GET /aventura/catalogo — las 120 especies, cuáles tiene ya el jugador y su energía. */
-export async function playerCatalog(userId: number, now = new Date()): Promise<{ species: CatalogEntry[]; captured: number; total: number; energy: Energy }> {
+export async function playerCatalog(userId: number, now = new Date()): Promise<{ species: CatalogEntry[]; photographed: PhotographedSpecies[]; captured: number; total: number; energy: Energy }> {
   const [catalog, captured] = await Promise.all([catalogSpecies(), capturedSpecies(userId)])
   const entries = catalog.map((s) => {
     const at = captured.get(String(s.speciesId))
     return { ...s, captured: at !== undefined, capturedAt: at ? at.toISOString() : null }
   })
-  return { species: entries, captured: entries.filter((e) => e.captured).length, total: entries.length, energy: await energy(userId, now) }
+  const done = new Set(entries.filter((e) => e.captured).map((e) => e.speciesId))
+  return { species: entries, photographed: await photographedSpecies(userId, done), captured: done.size, total: entries.length, energy: await energy(userId, now) }
+}
+
+/** Especies fotografiadas que no salen como cazadas en el catálogo (una vez cada una). */
+async function photographedSpecies(userId: number, captured: Set<number>): Promise<PhotographedSpecies[]> {
+  const rows = await db.select({ ref: adventureEvents.ref }).from(adventureEvents)
+    .where(and(eq(adventureEvents.userId, userId), eq(adventureEvents.kind, 'photo')))
+    .orderBy(adventureEvents.id)
+  // `ref` es el id de la especie o, si no está en el inventario, su nombre científico.
+  const refs = [...new Set(rows.flatMap((r) => (r.ref ? [r.ref] : [])))]
+  const ids = refs.filter((ref) => /^\d+$/.test(ref)).map(Number)
+  const known = ids.length
+    ? await db.select({ id: species.id, scientificName: species.scientificName }).from(species).where(inArray(species.id, ids))
+    : []
+  const names = new Map(known.map((s) => [String(s.id), s.scientificName]))
+  return refs.flatMap<PhotographedSpecies>((ref) => {
+    if (!/^\d+$/.test(ref)) return [{ speciesId: null, scientificName: ref }]
+    const scientificName = names.get(ref)
+    return scientificName && !captured.has(Number(ref)) ? [{ speciesId: Number(ref), scientificName }] : []
+  })
 }
 
 function speciesId(value: unknown): number {
@@ -107,12 +135,16 @@ async function resolveSpecies(body: Record<string, unknown>): Promise<number | n
   }
   const name = body.scientificName
   if (typeof name !== 'string' || name.trim() === '' || name.length > 200) throw new CatalogError(400, 'Falta speciesId o scientificName')
-  const normalized = name.trim().replace(/\s+/g, ' ').toLowerCase()
-  const [row] = await db.select({ id: species.id }).from(species)
-    .where(sql`lower(regexp_replace(trim(${species.scientificName}), '\\s+', ' ', 'g')) = ${normalized}`)
-    .orderBy(species.id)
-    .limit(1)
-  return row?.id ?? null
+  const key = matchKey(name)
+  const [all, catalog] = await Promise.all([
+    db.select({ id: species.id, scientificName: species.scientificName }).from(species).orderBy(species.id),
+    catalogSpecies(),
+  ])
+  const inCatalog = new Set(catalog.map((s) => s.speciesId))
+  const keys = [key, SAME_PLANT[key]].filter((k) => k !== undefined)
+  const matches = keys.flatMap((k) => all.filter((row) => matchKey(row.scientificName) === k))
+  // Primero la que esté en el catálogo de caza; si ninguna lo está, la del mismo nombre.
+  return (matches.find((row) => inCatalog.has(row.id)) ?? matches[0])?.id ?? null
 }
 
 /**
@@ -123,9 +155,11 @@ export async function capture(userId: number, body: Record<string, unknown>, now
   await requireProfile(userId)
   const id = await resolveSpecies(body)
   const ref = String(id)
-  const result = async (status: CaptureStatus): Promise<CaptureResult> => ({
-    status, speciesId: id, xp: 0, newAchievements: [], energy: await energy(userId, now), state: await adventureState(userId, now),
-  })
+  const result = async (status: CaptureStatus): Promise<CaptureResult> => {
+    const photoRef = id === null ? String(body.scientificName).trim() : ref
+    const { newAchievements, state } = await recordEvent(userId, { kind: 'photo', ref: photoRef, xp: 0 }, now)
+    return { status, speciesId: id, xp: 0, newAchievements, energy: await energy(userId, now), state }
+  }
 
   const catalog = await catalogSpecies()
   if (id === null || !catalog.some((s) => s.speciesId === id)) return result('fuera-del-catalogo')
