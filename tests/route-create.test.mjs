@@ -71,8 +71,8 @@ test('POST /routes: creación, propiedad, privacidad, validaciones y errores', a
 
     const teacher = await register({
       name: 'Profe Demo',
-      email: 'profe@naturemaps.test',
-      password: 'naturemaps',
+      email: 'profesor.test@edu.gva.es',
+      password: 'Docente2026!',
       isTeacher: true,
     })
     assert.equal(teacher.user.id, 2, 'usuario sistema ocupa id=1; el primer registro recibe id=2')

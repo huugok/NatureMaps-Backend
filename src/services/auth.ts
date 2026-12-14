@@ -41,6 +41,14 @@ export type SessionUser = AccountView | StudentView
 
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
 
+/** Dominios institucionales educativos aceptados para cuentas docentes (PA 4254). */
+export const INSTITUTIONAL_EMAIL_PATTERN = /@(?:[a-z0-9-]+\.)*edu(?:\.[a-z]{2,})*$|@(?:[a-z0-9-]+\.)*gva\.es$|@(?:[a-z0-9-]+\.)*(?:upv|uv|ua|uji|umh)\.es$/i
+export const INSTITUTIONAL_EMAIL_ERROR = 'Solo se permiten cuentas institucionales @edu.gva.es o equivalentes'
+
+export function isInstitutionalTeacherEmail(address: string): boolean {
+  return INSTITUTIONAL_EMAIL_PATTERN.test(address.trim().toLowerCase())
+}
+
 function field(value: unknown, name: string, max: number): string {
   if (typeof value !== 'string' || value.trim().length === 0) throw new CatalogError(400, `Falta ${name}`)
   const text = value.trim().replace(/\s+/g, ' ')
@@ -96,6 +104,9 @@ export async function register(body: Record<string, unknown>): Promise<AccountVi
   const address = email(body.email)
   const hash = await hashPassword(password(body.password))
   const isTeacher = body.isTeacher === true
+  if (isTeacher && !isInstitutionalTeacherEmail(address)) {
+    throw new CatalogError(403, INSTITUTIONAL_EMAIL_ERROR, 'INSTITUTIONAL_EMAIL_REQUIRED')
+  }
   // La casilla llega sin marcar: crear la cuenta exige marcarla de forma expresa.
   if (body.acceptTerms !== true) {
     throw new CatalogError(400, 'Debes aceptar las condiciones de uso y la política de privacidad')
@@ -111,12 +122,19 @@ export async function register(body: Record<string, unknown>): Promise<AccountVi
 export async function login(body: Record<string, unknown>): Promise<AccountView> {
   const address = typeof body.email === 'string' ? body.email.trim().toLowerCase() : ''
   const secret = typeof body.password === 'string' ? body.password : ''
+  const scope = body.scope === 'academico' ? 'academico' : 'personal'
+  if (scope === 'academico' && address && !isInstitutionalTeacherEmail(address)) {
+    throw new CatalogError(403, INSTITUTIONAL_EMAIL_ERROR, 'INSTITUTIONAL_EMAIL_REQUIRED')
+  }
   const [row] = address
     ? await db.select().from(users).where(eq(users.email, address)).limit(1)
     : []
   // verifyPassword tarda lo mismo con o sin cuenta: el mensaje no distingue el motivo.
   const valid = await verifyPassword(secret, row?.passwordHash ?? null)
   if (!row || !valid) throw new CatalogError(401, 'Correo o contraseña incorrectos')
+  if (scope === 'academico' && !row.isTeacher) {
+    throw new CatalogError(403, 'Esta cuenta no tiene permisos de docente', 'NOT_TEACHER')
+  }
   return accountView(row)
 }
 
@@ -124,7 +142,20 @@ export async function studentLogin(body: Record<string, unknown>): Promise<Stude
   const code = classCode(body.classCode)
   const address = email(body.email)
   const student = await findStudent(and(eq(classes.code, code), eq(classStudents.email, address)))
-  if (!student) throw new CatalogError(401, 'No hay ningún alumno con ese correo en esa clase')
+  if (!student) {
+    const [teacher] = await db.select({ id: users.id })
+      .from(users)
+      .where(and(eq(users.email, address), eq(users.isTeacher, true)))
+      .limit(1)
+    if (teacher || isInstitutionalTeacherEmail(address)) {
+      throw new CatalogError(
+        403,
+        'Este correo corresponde a una cuenta docente. Accede desde el Panel del Profesor.',
+        'TEACHER_REDIRECT',
+      )
+    }
+    throw new CatalogError(401, 'No hay ningún alumno con ese correo en esa clase')
+  }
   return student
 }
 

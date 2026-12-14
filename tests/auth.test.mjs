@@ -96,8 +96,8 @@ test('login, registro y acceso de alumnos', async (t) => {
       assert.match(out.setCookie, /^nm_session=; .*Max-Age=0/)
     })
 
-    await t.test('la casilla «Soy profesor» crea una cuenta de profesor', async () => {
-      const res = await request('/auth/registro', { method: 'POST', body: { acceptTerms: true, name: 'Profe', email: 'profe@colegio.es', password: 'contraseña3', isTeacher: true } })
+    await t.test('la casilla «Soy profesor» crea una cuenta docente institucional', async () => {
+      const res = await request('/auth/registro', { method: 'POST', body: { acceptTerms: true, name: 'Profe', email: 'profesor.test@edu.gva.es', password: 'Docente2026!', isTeacher: true } })
       assert.equal(res.status, 201)
       assert.equal(res.body.user.role, 'profesor')
       teacherCookie = res.cookie
@@ -155,7 +155,7 @@ test('login, registro y acceso de alumnos', async (t) => {
     })
 
     await t.test('un profesor no ve ni modifica las clases de otro', async () => {
-      const other = await request('/auth/registro', { method: 'POST', body: { acceptTerms: true, name: 'Otro profe', email: 'otro@colegio.es', password: 'contraseña4', isTeacher: true } })
+      const other = await request('/auth/registro', { method: 'POST', body: { acceptTerms: true, name: 'Otro profe', email: 'otro.docente@ceipjardin.edu.es', password: 'Docente2026!', isTeacher: true } })
       assert.equal((await request(`/classes/${classCode}/students`, { cookie: other.cookie })).status, 404)
       assert.equal((await request(`/classes/${classCode}/students`, { method: 'POST', cookie: other.cookie, body: { firstName: 'A', lastName: 'B', email: 'a@b.es' } })).status, 404)
       assert.deepEqual((await request('/classes', { cookie: other.cookie })).body, [])

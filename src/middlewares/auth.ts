@@ -67,3 +67,13 @@ export function requireTeacher(_req: Request, res: Response, next: NextFunction)
   }
   next()
 }
+
+/** Va después de requireAuth: solo sesiones de alumnos. */
+export function requireStudent(_req: Request, res: Response, next: NextFunction) {
+  const user = res.locals.user as SessionUser | undefined
+  if (user?.role !== 'alumno') {
+    res.status(403).json({ error: 'Solo un alumno puede acceder a esta sesión educativa' })
+    return
+  }
+  next()
+}
