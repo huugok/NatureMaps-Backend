@@ -1,5 +1,5 @@
 {
-  "id": "821be024-18d8-4624-a687-5cada62286fa",
+  "id": "dedd244b-a309-4d21-a74e-86c064b01680",
   "prevId": "4b9e6e3a-0efc-407e-832e-e6bbeae8dbe7",
   "version": "7",
   "dialect": "postgresql",
@@ -1631,9 +1631,38 @@
           "concurrently": false,
           "method": "btree",
           "with": {}
+        },
+        "routes_user_idx": {
+          "name": "routes_user_idx",
+          "columns": [
+            {
+              "expression": "user_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
         }
       },
-      "foreignKeys": {},
+      "foreignKeys": {
+        "routes_user_id_users_id_fk": {
+          "name": "routes_user_id_users_id_fk",
+          "tableFrom": "routes",
+          "tableTo": "users",
+          "columnsFrom": [
+            "user_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
       "compositePrimaryKeys": {},
       "uniqueConstraints": {},
       "policies": {},
@@ -2296,6 +2325,13 @@
         },
         "is_teacher": {
           "name": "is_teacher",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": false
+        },
+        "is_admin": {
+          "name": "is_admin",
           "type": "boolean",
           "primaryKey": false,
           "notNull": true,

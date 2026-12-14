@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto'
+import type { SessionUser } from './auth.js'
 import { getRoute } from './routeCatalog.js'
 import { getTree } from './treeCatalog.js'
 import { getPoi } from './poiCatalog.js'
@@ -7,8 +8,8 @@ import { CatalogError } from './catalogError.js'
 
 /** Un paquete de lectura: nunca genera rutas, enriquece Wikipedia ni descarga
  * imágenes en el servidor. Conserva las licencias y el idioma real de cada ficha. */
-export async function getRouteOffline(id: number, language: string) {
-  const route = await getRoute(id)
+export async function getRouteOffline(id: number, language: string, viewer?: SessionUser | null) {
+  const route = await getRoute(id, viewer)
   if (!route) return null
   const species = new Map<number, Awaited<ReturnType<typeof getSpeciesDetail>>>()
   const stops = []
