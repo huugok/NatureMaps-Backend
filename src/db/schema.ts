@@ -28,19 +28,50 @@ export const users = pgTable('users', {
   check('users_mode_check', sql`${table.mode} is null or ${table.mode} in ('aventura', 'descubridor', 'esencial', 'educativo')`),
 ])
 
-// Clase de un profesor. `code` es el identificador que el profesor comparte con sus
-// alumnos (como el «room name» de Socrative). El generado tiene 6 caracteres sin ambiguos
-// (sin 0/O, 1/I/L); el profesor también puede escribir el suyo: 4-12 letras o cifras.
+// Parada pedagógica configurada por el docente dentro de una ruta educativa.
+export type PedagogicalStop = {
+  stopIndex: number
+  name: string
+  speciesId?: number | null
+  task?: string
+  required?: boolean
+}
+
+export type QuizQuestionType = 'multiple_choice' | 'true_false'
+
+export type QuizQuestion = {
+  id: string
+  type: QuizQuestionType
+  prompt: string
+  options: string[]
+  correctOptionIndex: number
+  explanation?: string
+}
+
+export type StudentRouteStatus = 'not_started' | 'in_progress' | 'completed'
+
+// Clase / sesión educativa de un profesor. `code` es el identificador que el profesor
+// comparte con sus alumnos (como el «room name» de Socrative). El generado tiene 6
+// caracteres sin ambiguos (sin 0/O, 1/I/L); el profesor también puede escribir el suyo:
+// 4-12 letras o cifras.
 export const classes = pgTable('classes', {
   id: serial('id').primaryKey(),
   code: text('code').notNull().unique(),
   name: text('name').notNull(),
   teacherId: integer('teacher_id').notNull().references(() => users.id, { onDelete: 'cascade' }),
+  status: text('status').notNull().default('active'),
+  activeRouteId: integer('active_route_id').references((): AnyPgColumn => routes.id, { onDelete: 'set null' }),
+  pedagogicalNotes: text('pedagogical_notes'),
+  pedagogicalStops: jsonb('pedagogical_stops').$type<PedagogicalStop[] | null>(),
   createdAt: timestamp('created_at').defaultNow().notNull(),
+  updatedAt: timestamp('updated_at').defaultNow().notNull(),
 }, (table) => [
   index('classes_teacher_idx').on(table.teacherId),
+  index('classes_active_route_idx').on(table.activeRouteId),
   check('classes_code_check', sql`${table.code} ~ '^[A-Z0-9]{4,12}$'`),
   check('classes_name_check', sql`length(trim(${table.name})) > 0`),
+  check('classes_status_check', sql`${table.status} in ('active', 'archived')`),
+  check('classes_pedagogical_stops_check', sql`${table.pedagogicalStops} is null or jsonb_typeof(${table.pedagogicalStops}) = 'array'`),
 ])
 
 // Alumnos dados de alta por el profesor. Entran con código de clase + correo, sin
@@ -56,6 +87,61 @@ export const classStudents = pgTable('class_students', {
   uniqueIndex('class_students_class_email_idx').on(table.classId, table.email),
   check('class_students_email_lower_check', sql`${table.email} = lower(${table.email})`),
   check('class_students_name_check', sql`length(trim(${table.firstName})) > 0 and length(trim(${table.lastName})) > 0`),
+])
+
+// Cuestionarios finales creados por el docente y vinculados a una sesión de clase.
+export const classQuizzes = pgTable('class_quizzes', {
+  id: serial('id').primaryKey(),
+  classId: integer('class_id').notNull().references(() => classes.id, { onDelete: 'cascade' }),
+  routeId: integer('route_id').references((): AnyPgColumn => routes.id, { onDelete: 'set null' }),
+  title: text('title').notNull(),
+  minCorrectAnswers: integer('min_correct_answers').notNull().default(1),
+  questions: jsonb('questions').$type<QuizQuestion[]>().notNull(),
+  isActive: boolean('is_active').notNull().default(true),
+  createdAt: timestamp('created_at').defaultNow().notNull(),
+  updatedAt: timestamp('updated_at').defaultNow().notNull(),
+}, (table) => [
+  index('class_quizzes_class_idx').on(table.classId),
+  check('class_quizzes_title_check', sql`length(trim(${table.title})) > 0`),
+  check('class_quizzes_min_check', sql`${table.minCorrectAnswers} >= 1`),
+  check('class_quizzes_questions_check', sql`jsonb_typeof(${table.questions}) = 'array' and jsonb_array_length(${table.questions}) >= 1`),
+])
+
+// Progreso de cada alumno en la ruta educativa asignada a la sesión.
+export const studentSessionProgress = pgTable('student_session_progress', {
+  id: serial('id').primaryKey(),
+  classId: integer('class_id').notNull().references(() => classes.id, { onDelete: 'cascade' }),
+  studentId: integer('student_id').notNull().references(() => classStudents.id, { onDelete: 'cascade' }),
+  routeId: integer('route_id').references((): AnyPgColumn => routes.id, { onDelete: 'set null' }),
+  routeStatus: text('route_status').$type<StudentRouteStatus>().notNull().default('not_started'),
+  completedStops: jsonb('completed_stops').$type<string[]>().notNull().default([]),
+  totalStops: integer('total_stops').notNull().default(0),
+  updatedAt: timestamp('updated_at').defaultNow().notNull(),
+}, (table) => [
+  uniqueIndex('student_session_progress_class_student_idx').on(table.classId, table.studentId),
+  check('student_session_progress_status_check', sql`${table.routeStatus} in ('not_started', 'in_progress', 'completed')`),
+  check('student_session_progress_stops_check', sql`jsonb_typeof(${table.completedStops}) = 'array'`),
+  check('student_session_progress_total_check', sql`${table.totalStops} >= 0`),
+])
+
+// Entregas y calificaciones de los cuestionarios finales realizados por los alumnos.
+export const quizSubmissions = pgTable('quiz_submissions', {
+  id: serial('id').primaryKey(),
+  quizId: integer('quiz_id').notNull().references(() => classQuizzes.id, { onDelete: 'cascade' }),
+  classId: integer('class_id').notNull().references(() => classes.id, { onDelete: 'cascade' }),
+  studentId: integer('student_id').notNull().references(() => classStudents.id, { onDelete: 'cascade' }),
+  answers: jsonb('answers').$type<number[]>().notNull(),
+  correctCount: integer('correct_count').notNull(),
+  totalQuestions: integer('total_questions').notNull(),
+  scoreTen: doublePrecision('score_ten').notNull(),
+  passed: boolean('passed').notNull(),
+  submittedAt: timestamp('submitted_at').defaultNow().notNull(),
+}, (table) => [
+  uniqueIndex('quiz_submissions_quiz_student_idx').on(table.quizId, table.studentId),
+  index('quiz_submissions_class_idx').on(table.classId),
+  check('quiz_submissions_answers_check', sql`jsonb_typeof(${table.answers}) = 'array'`),
+  check('quiz_submissions_counts_check', sql`${table.correctCount} >= 0 and ${table.totalQuestions} >= 1 and ${table.correctCount} <= ${table.totalQuestions}`),
+  check('quiz_submissions_score_check', sql`${table.scoreTen} >= 0 and ${table.scoreTen} <= 10`),
 ])
 
 // Fuente externa de datos: quién la publica, con qué licencia y cuándo se descargó por última vez.

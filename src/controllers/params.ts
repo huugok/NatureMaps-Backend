@@ -38,7 +38,7 @@ export function decimal(value: unknown, name: string, min: number, max: number):
 
 export function sendError(res: Response, error: unknown) {
   if (error instanceof CatalogError) {
-    res.status(error.status).json({ error: error.message })
+    res.status(error.status).json(error.code ? { error: error.message, code: error.code } : { error: error.message })
   } else {
     // Do not expose driver errors, SQL parameters or connection strings.
     res.status(500).json({ error: 'No se pudo consultar o guardar el catálogo' })
