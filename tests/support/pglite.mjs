@@ -17,6 +17,10 @@ export function wireResult(result, query) {
       if (value === null || value === undefined) return null
       if (dataTypeID === 114 || dataTypeID === 3802) return JSON.stringify(value)
       if (typeof value === 'boolean') return value ? 't' : 'f'
+      // Las columnas date llegan como AAAA-MM-DD, igual que desde Neon.
+      if (dataTypeID === 1082 && value instanceof Date) return value.toISOString().slice(0, 10)
+      // timestamp sin zona: Neon lo manda sin «Z» y Drizzle le añade la zona al leerlo.
+      if (dataTypeID === 1114 && value instanceof Date) return value.toISOString().replace('T', ' ').replace('Z', '')
       if (value instanceof Date) return value.toISOString()
       return String(value)
     })),
@@ -54,7 +58,8 @@ export async function startFixtureDatabase(rootDir = DEFAULT_ROOT, options = {})
   await pg.waitReady
   if (snapshot) {
     // El snapshot versionado no trae las migraciones posteriores a su captura:
-    // solo se aplican si faltan, por si el snapshot se regenera ya con ellas.
+    // usuarios, clases y condiciones del login (0012/0013), dueño de rutas y administración (0014)
+    // y modo aventura (0015) solo se aplican si faltan, por si el snapshot se regenera ya con ellas.
     // (0010/0011 deben comprobarse antes de 0014 porque 0011 asigna user_id=1.)
     const pending = [
       ['0010_route_ownership', "select exists (select 1 from information_schema.columns where table_schema = 'public' and table_name = 'routes' and column_name = 'origen') as applied"],
@@ -62,7 +67,8 @@ export async function startFixtureDatabase(rootDir = DEFAULT_ROOT, options = {})
       ['0012_usuarios_clases', "select to_regclass('public.classes') is not null as applied"],
       ['0013_condiciones', "select exists (select 1 from information_schema.columns where table_schema = 'public' and table_name = 'users' and column_name = 'terms_accepted_at') as applied"],
       ['0014_route_owner_admin', "select exists (select 1 from information_schema.columns where table_schema = 'public' and table_name = 'users' and column_name = 'is_admin') as applied"],
-      ['0015_secret_wild_pack', "select to_regclass('public.user_favorites') is not null as applied"],
+      ['0015_modo_aventura', "select to_regclass('public.adventure_events') is not null as applied"],
+      ['0016_low_justice', "select to_regclass('public.user_favorites') is not null as applied"],
     ]
     for (const [tag, check] of pending) {
       const { rows } = await pg.query(check)
