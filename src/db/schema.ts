@@ -1,6 +1,6 @@
 import { sql } from 'drizzle-orm'
 import type { AnyPgColumn } from 'drizzle-orm/pg-core'
-import { boolean, check, date, doublePrecision, index, integer, jsonb, pgTable, serial, text, timestamp, uniqueIndex } from 'drizzle-orm/pg-core'
+import { boolean, check, date, doublePrecision, index, integer, jsonb, pgTable, primaryKey, serial, text, timestamp, uniqueIndex } from 'drizzle-orm/pg-core'
 
 // Cuentas con contraseña: paseantes, jugadores y profesores. Los alumnos no tienen cuenta
 // aquí: entran con el código de su clase y su correo (tabla class_students).
@@ -36,6 +36,13 @@ export const classes = pgTable('classes', {
   code: text('code').notNull().unique(),
   name: text('name').notNull(),
   teacherId: integer('teacher_id').notNull().references(() => users.id, { onDelete: 'cascade' }),
+  // Curso de la clase («4º Primaria», «2º ESO»…): decide el nivel del test final (básico,
+  // medio o avanzado). Null en las clases creadas antes del modo educativo.
+  course: text('course'),
+  // Ruta del catálogo que recorre la clase. Si se borra la ruta, la clase se queda sin ruta.
+  routeId: integer('route_id').references((): AnyPgColumn => routes.id, { onDelete: 'set null' }),
+  // Cuándo publicó el profesor el test final (NM-33). Null = aún no pueden hacerlo los alumnos.
+  testPublishedAt: timestamp('test_published_at'),
   createdAt: timestamp('created_at').defaultNow().notNull(),
 }, (table) => [
   index('classes_teacher_idx').on(table.teacherId),
@@ -56,6 +63,62 @@ export const classStudents = pgTable('class_students', {
   uniqueIndex('class_students_class_email_idx').on(table.classId, table.email),
   check('class_students_email_lower_check', sql`${table.email} = lower(${table.email})`),
   check('class_students_name_check', sql`length(trim(${table.firstName})) > 0 and length(trim(${table.lastName})) > 0`),
+])
+
+// Resultado del test final de un alumno. Una fila por alumno (repetir el test la sustituye).
+// `answers` guarda, por pregunta, el enunciado y si acertó, para poder sacar el acierto por
+// pregunta sin depender de que el banco de preguntas siga igual.
+export interface AttemptAnswer { questionId: number, prompt: string, correct: boolean, choice?: number | null }
+
+export const testAttempts = pgTable('test_attempts', {
+  id: serial('id').primaryKey(),
+  classId: integer('class_id').notNull().references(() => classes.id, { onDelete: 'cascade' }),
+  studentId: integer('student_id').notNull().references(() => classStudents.id, { onDelete: 'cascade' }),
+  correct: integer('correct').notNull(),
+  total: integer('total').notNull(),
+  durationSeconds: integer('duration_seconds'),
+  answers: jsonb('answers').$type<AttemptAnswer[]>().notNull(),
+  finishedAt: timestamp('finished_at').defaultNow().notNull(),
+}, (table) => [
+  uniqueIndex('test_attempts_student_idx').on(table.studentId),
+  index('test_attempts_class_idx').on(table.classId),
+  check('test_attempts_score_check', sql`${table.total} > 0 and ${table.correct} >= 0 and ${table.correct} <= ${table.total}`),
+])
+
+// Banco de preguntas del test final (NM-33). Las predefinidas (teacher_id null) se crean con
+// `ensureQuestionBank` y llevan `template_key` para no duplicarse; las propias son de un
+// profesor: compartidas con todas sus clases (class_id null) o solo con una.
+// `options` es un array de textos y `correct_index` apunta a la correcta (en verdadero/falso
+// son siempre «Verdadero» y «Falso»).
+export const eduQuestions = pgTable('edu_questions', {
+  id: serial('id').primaryKey(),
+  type: text('type').notNull(),
+  level: text('level').notNull(),
+  prompt: text('prompt').notNull(),
+  options: jsonb('options').$type<string[]>().notNull(),
+  correctIndex: integer('correct_index').notNull(),
+  explanation: text('explanation'),
+  templateKey: text('template_key'),
+  teacherId: integer('teacher_id').references(() => users.id, { onDelete: 'cascade' }),
+  classId: integer('class_id').references(() => classes.id, { onDelete: 'cascade' }),
+  createdAt: timestamp('created_at').defaultNow().notNull(),
+}, (table) => [
+  uniqueIndex('edu_questions_template_key_idx').on(table.templateKey),
+  index('edu_questions_teacher_idx').on(table.teacherId),
+  check('edu_questions_type_check', sql`${table.type} in ('multiple', 'true_false')`),
+  check('edu_questions_level_check', sql`${table.level} in ('basico', 'medio', 'avanzado')`),
+  check('edu_questions_options_check', sql`jsonb_typeof(${table.options}) = 'array' and jsonb_array_length(${table.options}) between 2 and 5 and ${table.correctIndex} >= 0 and ${table.correctIndex} < jsonb_array_length(${table.options})`),
+  check('edu_questions_prompt_check', sql`length(trim(${table.prompt})) > 0`),
+])
+
+// Preguntas elegidas por el profesor para el test de una clase, en orden.
+export const classTestQuestions = pgTable('class_test_questions', {
+  classId: integer('class_id').notNull().references(() => classes.id, { onDelete: 'cascade' }),
+  questionId: integer('question_id').notNull().references(() => eduQuestions.id, { onDelete: 'cascade' }),
+  position: integer('position').notNull(),
+}, (table) => [
+  primaryKey({ columns: [table.classId, table.questionId] }),
+  index('class_test_questions_class_idx').on(table.classId, table.position),
 ])
 
 // Fuente externa de datos: quién la publica, con qué licencia y cuándo se descargó por última vez.
@@ -445,4 +508,52 @@ export const adventureMissionClaims = pgTable('adventure_mission_claims', {
   claimedAt: timestamp('claimed_at').defaultNow().notNull(),
 }, (table) => [
   uniqueIndex('adventure_mission_claims_unique').on(table.userId, table.mission, table.period),
+])
+
+// Favoritos guardados por el usuario (plantas, lugares y rutas; sin monumentos).
+export const userFavorites = pgTable('user_favorites', {
+  userId: integer('user_id').notNull().references(() => users.id, { onDelete: 'cascade' }),
+  kind: text('kind').notNull(),
+  itemKey: text('item_key').notNull(),
+  title: text('title').notNull(),
+  subtitle: text('subtitle'),
+  imageUrl: text('image_url'),
+  speciesId: integer('species_id'),
+  scientificName: text('scientific_name'),
+  groupSlug: text('group_slug'),
+  routeId: integer('route_id'),
+  latitude: doublePrecision('latitude'),
+  longitude: doublePrecision('longitude'),
+  savedAt: timestamp('saved_at', { withTimezone: true }).defaultNow().notNull(),
+}, (table) => [
+  primaryKey({ name: 'user_favorites_pk', columns: [table.userId, table.kind, table.itemKey] }),
+  index('user_favorites_user_saved_idx').on(table.userId, table.savedAt),
+  check('user_favorites_kind_check', sql`${table.kind} in ('plant', 'place', 'route')`),
+  check('user_favorites_text_check', sql`length(trim(${table.itemKey})) > 0 and length(trim(${table.title})) > 0`),
+])
+
+// Historial de interacciones del usuario (buscado, identificado, visitado).
+// Clave primaria por (user_id, kind, item_key) para evitar duplicados haciendo upsert.
+export const userHistory = pgTable('user_history', {
+  userId: integer('user_id').notNull().references(() => users.id, { onDelete: 'cascade' }),
+  kind: text('kind').notNull(),
+  itemKey: text('item_key').notNull(),
+  title: text('title').notNull(),
+  subtitle: text('subtitle'),
+  imageUrl: text('image_url'),
+  speciesId: integer('species_id'),
+  scientificName: text('scientific_name'),
+  groupSlug: text('group_slug'),
+  routeId: integer('route_id'),
+  latitude: doublePrecision('latitude'),
+  longitude: doublePrecision('longitude'),
+  interaction: text('interaction').notNull(),
+  context: text('context'),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
+}, (table) => [
+  primaryKey({ name: 'user_history_pk', columns: [table.userId, table.kind, table.itemKey] }),
+  index('user_history_user_updated_idx').on(table.userId, table.updatedAt),
+  check('user_history_kind_check', sql`${table.kind} in ('plant', 'place', 'route')`),
+  check('user_history_interaction_check', sql`${table.interaction} in ('searched', 'identified', 'visited')`),
+  check('user_history_text_check', sql`length(trim(${table.itemKey})) > 0 and length(trim(${table.title})) > 0`),
 ])
