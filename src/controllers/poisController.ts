@@ -2,6 +2,7 @@ import type { Request, Response } from 'express'
 import { decimal, detailLevel, integer, language, sendError } from './params.js'
 import { getPoi, listNearbyPois } from '../services/poiCatalog.js'
 import { importValenciaPois } from '../services/poiImport.js'
+import { clearAllCatalogCaches } from '../services/ttlCache.js'
 
 // POIs histórico-culturales del mapa (NM-06): lista de cercanos con la ficha
 // completa y detalle por id. Mismo contrato de parámetros que /trees/nearby.
@@ -28,6 +29,8 @@ export async function poiDetail(req: Request, res: Response) {
 
 export async function importPois(_req: Request, res: Response) {
   try {
-    res.json(await importValenciaPois())
+    const result = await importValenciaPois()
+    clearAllCatalogCaches()
+    res.json(result)
   } catch (error) { sendError(res, error) }
 }

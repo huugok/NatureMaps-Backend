@@ -3,6 +3,13 @@ import type { SQL } from 'drizzle-orm'
 import { db } from '../db/index.js'
 import { getDataSource } from './dataSources.js'
 import { getSpecies } from './speciesCatalog.js'
+import { createTtlCache } from './ttlCache.js'
+
+const TREE_TTL_MS = 30 * 60_000
+const listTreesCache = createTtlCache<{ total: number, returned: number, limit: number, offset: number, language: string, nextOffset: number | null, trees: ReturnType<typeof publicTree>[] }>(TREE_TTL_MS, 100)
+const getTreeCache = createTtlCache<Awaited<ReturnType<typeof loadTree>>>(TREE_TTL_MS, 500)
+const nearbyTreesCache = createTtlCache<{ total: number, trees: ReturnType<typeof publicTree>[] }>(TREE_TTL_MS, 300)
+const groupPlantsCache = createTtlCache<{ groupSlug: string, total: number, returned: number, limit: number, offset: number, language: string, nextOffset: number | null, plants: ReturnType<typeof publicTree>[] } | null>(TREE_TTL_MS, 200)
 
 type TreeRow = {
   id: number; speciesId: number | null; scientificName: string | null
@@ -43,24 +50,30 @@ function publicTree(row: TreeRow) {
   return { ...row, displayName: row.commonName ?? row.scientificName ?? row.reportedScientificName ?? 'Planta sin identificar' }
 }
 
-export async function listTrees(limit: number, offset: number, language: string) {
-  const [result, count] = await Promise.all([
-    selectTrees(language, sql`true`, limit, offset),
-    db.execute<{ total: number }>(sql`select count(*)::int as total from plant_locations`),
-  ])
-  const total = count.rows[0]?.total ?? 0
-  const trees = result.rows.map(publicTree)
-  return { total, returned: trees.length, limit, offset, language,
-    nextOffset: offset + trees.length < total ? offset + trees.length : null, trees }
+export function listTrees(limit: number, offset: number, language: string) {
+  return listTreesCache.getOrLoad(`${limit}:${offset}:${language}`, async () => {
+    const [result, count] = await Promise.all([
+      selectTrees(language, sql`true`, limit, offset),
+      db.execute<{ total: number }>(sql`select count(*)::int as total from plant_locations`),
+    ])
+    const total = count.rows[0]?.total ?? 0
+    const trees = result.rows.map(publicTree)
+    return { total, returned: trees.length, limit, offset, language,
+      nextOffset: offset + trees.length < total ? offset + trees.length : null, trees }
+  })
 }
 
-export async function getTree(id: number, language: string) {
+async function loadTree(id: number, language: string) {
   const row = (await selectTrees(language, sql`p.id = ${id}`, 1, 0, true)).rows[0]
   if (!row) return null
   // dataSource: organismo, licencia, atribución, logo y fecha de descarga para mostrar en la ficha.
   // Es null si esa fuente aún no se ha registrado (se registra en la primera importación).
   return { ...publicTree(row), dataSource: await getDataSource(row.source),
     species: row.speciesId ? await getSpecies(row.speciesId, language) : null }
+}
+
+export function getTree(id: number, language: string) {
+  return getTreeCache.getOrLoad(`${id}:${language}`, () => loadTree(id, language))
 }
 
 // Straight-line (great-circle) distance in meters between the given point and
@@ -83,30 +96,35 @@ export async function listNearbyTrees(
   language: string,
   offset = 0,
 ) {
-  const metersPerDegree = 111_320
-  const cosLatitude = Math.max(Math.cos((latitude * Math.PI) / 180), 0.01)
-  const distance = distanceMeters(latitude, longitude)
-  const result = await db.execute<TreeRow & { distance: number, total: string | number }>(sql`
-    select p.id, p.species_id as "speciesId", s.scientific_name as "scientificName",
-      p.reported_scientific_name as "reportedScientificName", n.name as "commonName",
-      n.language as "commonNameLanguage", p.latitude, p.longitude, p.source, p.external_id as "externalId",
-      p.green_area_id as "greenAreaId", round(${distance}::numeric)::int as distance,
-      count(*) over () as "total"
-    from plant_locations p left join species s on s.id = p.species_id
-    left join lateral (
-      select name, language from plant_names where plant_location_id = p.id and language = any(${nameLanguageOrder(language)})
-      order by array_position(${nameLanguageOrder(language)}, language) limit 1
-    ) n on true
-    where p.latitude between ${latitude - radius / metersPerDegree} and ${latitude + radius / metersPerDegree}
-      and p.longitude between ${longitude - radius / (metersPerDegree * cosLatitude)} and ${longitude + radius / (metersPerDegree * cosLatitude)}
-      and ${distance} <= ${radius}::double precision
-    order by ${distance} asc
-    ${limit === null ? sql`` : sql`limit ${limit} offset ${offset}`}
-  `)
-  const trees = result.rows.map(publicTree)
+  // Redondeo a 4 decimales (~11 m) para compartir consulta entre peticiones cercanas.
+  const key = `${latitude.toFixed(4)}:${longitude.toFixed(4)}:${radius}:${limit ?? 'all'}:${offset}:${language}`
+  const hit = await nearbyTreesCache.getOrLoad(key, async () => {
+    const metersPerDegree = 111_320
+    const cosLatitude = Math.max(Math.cos((latitude * Math.PI) / 180), 0.01)
+    const distance = distanceMeters(latitude, longitude)
+    const result = await db.execute<TreeRow & { distance: number, total: string | number }>(sql`
+      select p.id, p.species_id as "speciesId", s.scientific_name as "scientificName",
+        p.reported_scientific_name as "reportedScientificName", n.name as "commonName",
+        n.language as "commonNameLanguage", p.latitude, p.longitude, p.source, p.external_id as "externalId",
+        p.green_area_id as "greenAreaId", round(${distance}::numeric)::int as distance,
+        count(*) over () as "total"
+      from plant_locations p left join species s on s.id = p.species_id
+      left join lateral (
+        select name, language from plant_names where plant_location_id = p.id and language = any(${nameLanguageOrder(language)})
+        order by array_position(${nameLanguageOrder(language)}, language) limit 1
+      ) n on true
+      where p.latitude between ${latitude - radius / metersPerDegree} and ${latitude + radius / metersPerDegree}
+        and p.longitude between ${longitude - radius / (metersPerDegree * cosLatitude)} and ${longitude + radius / (metersPerDegree * cosLatitude)}
+        and ${distance} <= ${radius}::double precision
+      order by ${distance} asc
+      ${limit === null ? sql`` : sql`limit ${limit} offset ${offset}`}
+    `)
+    const trees = result.rows.map(publicTree)
+    return { total: Number(result.rows[0]?.total ?? trees.length), trees }
+  })
   return {
-    center: { latitude, longitude }, radius, returned: trees.length,
-    total: Number(result.rows[0]?.total ?? trees.length), limit, language, trees,
+    center: { latitude, longitude }, radius, returned: hit.trees.length,
+    total: hit.total, limit, language, trees: hit.trees,
   }
 }
 
@@ -116,16 +134,18 @@ export async function listNearbyTrees(
  * `listNearbyTrees`, no tiene tope de 1000 ni depende de un centro y un radio.
  * Devuelve null si la zona no existe.
  */
-export async function listGroupPlants(groupSlug: string, limit: number, offset: number, language: string) {
-  const exists = await db.execute<{ id: number }>(sql`select id from green_areas where group_slug = ${groupSlug} limit 1`)
-  if (exists.rows.length === 0) return null
-  const condition = sql`p.green_area_id in (select id from green_areas where group_slug = ${groupSlug})`
-  const [result, count] = await Promise.all([
-    selectTrees(language, condition, limit, offset),
-    db.execute<{ total: number }>(sql`select count(*)::int as total from plant_locations p where ${condition}`),
-  ])
-  const total = Number(count.rows[0]?.total ?? 0)
-  const plants = result.rows.map(publicTree)
-  return { groupSlug, total, returned: plants.length, limit, offset, language,
-    nextOffset: offset + plants.length < total ? offset + plants.length : null, plants }
+export function listGroupPlants(groupSlug: string, limit: number, offset: number, language: string) {
+  return groupPlantsCache.getOrLoad(`${groupSlug}:${limit}:${offset}:${language}`, async () => {
+    const exists = await db.execute<{ id: number }>(sql`select id from green_areas where group_slug = ${groupSlug} limit 1`)
+    if (exists.rows.length === 0) return null
+    const condition = sql`p.green_area_id in (select id from green_areas where group_slug = ${groupSlug})`
+    const [result, count] = await Promise.all([
+      selectTrees(language, condition, limit, offset),
+      db.execute<{ total: number }>(sql`select count(*)::int as total from plant_locations p where ${condition}`),
+    ])
+    const total = Number(count.rows[0]?.total ?? 0)
+    const plants = result.rows.map(publicTree)
+    return { groupSlug, total, returned: plants.length, limit, offset, language,
+      nextOffset: offset + plants.length < total ? offset + plants.length : null, plants }
+  })
 }

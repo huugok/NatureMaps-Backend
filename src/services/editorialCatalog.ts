@@ -1,6 +1,7 @@
 import { sql } from 'drizzle-orm'
 import type { SQL } from 'drizzle-orm'
 import { db } from '../db/index.js'
+import { createTtlCache } from './ttlCache.js'
 
 // Contenido editorial de flora y zonas verdes (NM-08). Cada artículo existe una
 // vez por idioma; la lectura elige el idioma pedido y, si falta, es → ca → en,
@@ -49,30 +50,42 @@ async function selectSummaries(language: string, condition: SQL) {
   return result.rows.map((row) => ({ ...row, position: Number(row.position) }))
 }
 
-export async function listArticles(language: string, topic: EditorialTopic | null, group: string | null) {
-  const conditions: SQL[] = [sql`true`]
-  if (topic) conditions.push(sql`a.topic = ${topic}`)
-  if (group) conditions.push(sql`a.green_area_group = ${group}`)
-  const articles = await selectSummaries(language, sql.join(conditions, sql` and `))
-  return { language, topic, group, returned: articles.length, articles }
+const EDITORIAL_TTL_MS = 60 * 60_000
+const listCache = createTtlCache<{ language: string, topic: EditorialTopic | null, group: string | null, returned: number, articles: ArticleSummary[] }>(EDITORIAL_TTL_MS, 100)
+const groupCache = createTtlCache<ArticleSummary[]>(EDITORIAL_TTL_MS, 200)
+const articleCache = createTtlCache<Article | null>(EDITORIAL_TTL_MS, 200)
+
+export function listArticles(language: string, topic: EditorialTopic | null, group: string | null) {
+  return listCache.getOrLoad(`${language}:${topic ?? ''}:${group ?? ''}`, async () => {
+    const conditions: SQL[] = [sql`true`]
+    if (topic) conditions.push(sql`a.topic = ${topic}`)
+    if (group) conditions.push(sql`a.green_area_group = ${group}`)
+    const articles = await selectSummaries(language, sql.join(conditions, sql` and `))
+    return { language, topic, group, returned: articles.length, articles }
+  })
 }
 
 export function articlesForGroups(language: string, groups: string[]) {
   if (groups.length === 0) return Promise.resolve([] as ArticleSummary[])
-  const list = sql`array[${sql.join(groups.map((group) => sql`${group}::text`), sql`, `)}]`
-  return selectSummaries(language, sql`a.green_area_group = any(${list})`)
+  const sorted = [...new Set(groups)].sort()
+  return groupCache.getOrLoad(`${language}:${sorted.join(',')}`, () => {
+    const list = sql`array[${sql.join(sorted.map((group) => sql`${group}::text`), sql`, `)}]`
+    return selectSummaries(language, sql`a.green_area_group = any(${list})`)
+  })
 }
 
-export async function getArticle(slug: string, language: string): Promise<Article | null> {
-  const order = languageOrder(language)
-  const result = await db.execute<ArticleSummary & { body: string, sources: unknown }>(sql`
-    select ${SUMMARY_FIELDS}, a.body, a.sources
-    from editorial_articles a
-    where a.slug = ${slug} and a.language = any(${order})
-    order by array_position(${order}, a.language) limit 1
-  `)
-  const row = result.rows[0]
-  if (!row) return null
-  const sources = typeof row.sources === 'string' ? JSON.parse(row.sources) : row.sources
-  return { ...row, position: Number(row.position), sources: Array.isArray(sources) ? sources : [] }
+export function getArticle(slug: string, language: string): Promise<Article | null> {
+  return articleCache.getOrLoad(`${slug}:${language}`, async () => {
+    const order = languageOrder(language)
+    const result = await db.execute<ArticleSummary & { body: string, sources: unknown }>(sql`
+      select ${SUMMARY_FIELDS}, a.body, a.sources
+      from editorial_articles a
+      where a.slug = ${slug} and a.language = any(${order})
+      order by array_position(${order}, a.language) limit 1
+    `)
+    const row = result.rows[0]
+    if (!row) return null
+    const sources = typeof row.sources === 'string' ? JSON.parse(row.sources) : row.sources
+    return { ...row, position: Number(row.position), sources: Array.isArray(sources) ? sources : [] }
+  })
 }

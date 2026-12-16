@@ -2,12 +2,15 @@ import type { Request, Response } from 'express'
 import { decimal, integer, language, sendError } from './params.js'
 import { importValenciaInventory } from '../services/inventoryImport.js'
 import { getTree, listNearbyTrees, listTrees } from '../services/treeCatalog.js'
+import { clearAllCatalogCaches } from '../services/ttlCache.js'
 
 export async function importTrees(req: Request, res: Response) {
   try {
     const limit = integer(req.query.limit, 20, 1, 200, 'limit')
     const offset = integer(req.query.offset, 0, 0, 10_000_000, 'offset')
-    res.json(await importValenciaInventory(limit, offset))
+    const result = await importValenciaInventory(limit, offset)
+    clearAllCatalogCaches()
+    res.json(result)
   } catch (error) { sendError(res, error) }
 }
 

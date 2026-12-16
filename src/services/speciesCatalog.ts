@@ -2,6 +2,7 @@ import { sql } from 'drizzle-orm'
 import type { SQL } from 'drizzle-orm'
 import { db } from '../db/index.js'
 import { greenAreasForSpecies } from './greenAreaCatalog.js'
+import { createTtlCache } from './ttlCache.js'
 
 function selectSpecies(condition: SQL, limit: number, offset: number, language: string) {
   const languages = [...new Set([language, language.split('-')[0] ?? language, 'es', 'ca', 'en'])]
@@ -46,23 +47,22 @@ function selectSpecies(condition: SQL, limit: number, offset: number, language: 
 }
 
 // La lista pesa unos 500 KB y se pide al abrir cada pantalla; calcularla recorre las ubicaciones de
-// cada especie (varios segundos). Los datos casi no cambian, así que se guarda un minuto.
-const LIST_TTL_MS = 60_000
-const LIST_MAX_ENTRIES = 40
-const listCache = new Map<string, { at: number; value: Promise<unknown> }>()
+// cada especie. El catálogo botánico apenas cambia, así que se cachea 30 minutos con deduplicación.
+const SPECIES_TTL_MS = 30 * 60_000
+const listCache = createTtlCache<Awaited<ReturnType<typeof computeSpeciesList>>>(SPECIES_TTL_MS, 60)
+const speciesCache = createTtlCache<Record<string, unknown> | null>(SPECIES_TTL_MS, 500)
+const speciesDetailCache = createTtlCache<SpeciesDetail | null>(SPECIES_TTL_MS, 500)
 
-/** Solo para los tests: olvida las listas guardadas. */
-export function resetSpeciesListCache() { listCache.clear() }
+/** Solo para los tests: olvida las listas y fichas guardadas. */
+export function resetSpeciesListCache() {
+  listCache.clear()
+  speciesCache.clear()
+  speciesDetailCache.clear()
+}
 
 export function listSpecies(limit: number, offset: number, language: string, month?: number, region?: string) {
   const key = JSON.stringify([limit, offset, language, month ?? null, region ?? null])
-  const hit = listCache.get(key)
-  if (hit && Date.now() - hit.at < LIST_TTL_MS) return hit.value as ReturnType<typeof computeSpeciesList>
-  const value = computeSpeciesList(limit, offset, language, month, region)
-  if (listCache.size >= LIST_MAX_ENTRIES) listCache.delete(listCache.keys().next().value as string)
-  listCache.set(key, { at: Date.now(), value })
-  value.catch(() => listCache.delete(key))
-  return value
+  return listCache.getOrLoad(key, () => computeSpeciesList(limit, offset, language, month, region))
 }
 
 async function computeSpeciesList(limit: number, offset: number, language: string, month?: number, region?: string) {
@@ -81,8 +81,10 @@ async function computeSpeciesList(limit: number, offset: number, language: strin
     month: month ?? null, region: region ?? null, species: rows.rows }
 }
 
-export async function getSpecies(id: number, language: string) {
-  return (await selectSpecies(sql`s.id = ${id}`, 1, 0, language)).rows[0] ?? null
+export function getSpecies(id: number, language: string) {
+  return speciesCache.getOrLoad(`${id}:${language}`, async () =>
+    (await selectSpecies(sql`s.id = ${id}`, 1, 0, language)).rows[0] ?? null,
+  )
 }
 
 export interface SpeciesDetail extends Record<string, unknown> {
@@ -100,30 +102,32 @@ export interface SpeciesDetail extends Record<string, unknown> {
 // enriquecimiento Wikipedia resueltos por idioma) más sus ubicaciones reales
 // para el mapa. Ubicaciones paginadas por clave (`afterLocationId`) porque un
 // taxón puede tener decenas de miles de ejemplares en el inventario.
-export async function getSpeciesDetail(id: number, language: string, locationLimit: number, afterLocationId: number) {
-  const species = await getSpecies(id, language)
-  if (!species) return null
-  const [greenAreas, totals, page] = await Promise.all([
-    greenAreasForSpecies(id),
-    db.execute<{ total: number }>(sql`select count(*)::int as total from plant_locations where species_id = ${id}`),
-    db.execute<{ id: number, latitude: number, longitude: number, district: string | null,
-      neighborhood: string | null, source: string, sourceUrl: string }>(sql`
-      select id, latitude, longitude, district, neighborhood, source, source_url as "sourceUrl"
-      from plant_locations
-      where species_id = ${id} and id > ${afterLocationId}
-      order by id
-      limit ${locationLimit}`),
-  ])
-  const items = page.rows
-  return {
-    ...species,
-    // Parques y jardines donde se encuentra la especie (NM-08, PA 3013).
-    greenAreas,
-    locations: {
-      total: totals.rows[0]?.total ?? 0,
-      returned: items.length,
-      nextAfterId: items.length === locationLimit ? items[items.length - 1]?.id ?? null : null,
-      items,
-    },
-  }
+export function getSpeciesDetail(id: number, language: string, locationLimit: number, afterLocationId: number) {
+  return speciesDetailCache.getOrLoad(`${id}:${language}:${locationLimit}:${afterLocationId}`, async () => {
+    const species = await getSpecies(id, language)
+    if (!species) return null
+    const [greenAreas, totals, page] = await Promise.all([
+      greenAreasForSpecies(id),
+      db.execute<{ total: number }>(sql`select count(*)::int as total from plant_locations where species_id = ${id}`),
+      db.execute<{ id: number, latitude: number, longitude: number, district: string | null,
+        neighborhood: string | null, source: string, sourceUrl: string }>(sql`
+        select id, latitude, longitude, district, neighborhood, source, source_url as "sourceUrl"
+        from plant_locations
+        where species_id = ${id} and id > ${afterLocationId}
+        order by id
+        limit ${locationLimit}`),
+    ])
+    const items = page.rows
+    return {
+      ...species,
+      // Parques y jardines donde se encuentra la especie (NM-08, PA 3013).
+      greenAreas,
+      locations: {
+        total: totals.rows[0]?.total ?? 0,
+        returned: items.length,
+        nextAfterId: items.length === locationLimit ? items[items.length - 1]?.id ?? null : null,
+        items,
+      },
+    }
+  })
 }
