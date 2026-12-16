@@ -6,6 +6,7 @@ import { SAME_PLANT, matchKey } from './taxonomyNames.js'
 import { adventureState, recordEvent, requireProfile } from './adventure.js'
 import type { AdventureState } from './adventure.js'
 import { EVENT_XP, SEEDS_PER_HUNT, localDay } from './adventureRules.js'
+import { registerCacheReset } from './ttlCache.js'
 
 // NM-29 · Caza de especies. El catálogo del juego son las 120 especies con más ejemplares
 // en el inventario de Valencia: las que de verdad se pueden encontrar paseando. Cazar una
@@ -50,9 +51,9 @@ export interface CaptureResult {
 }
 
 let catalogCache: { at: number; ids: { speciesId: number; scientificName: string; locations: number }[] } | null = null
-const CATALOG_TTL_MS = 10 * 60_000
+const CATALOG_TTL_MS = 60 * 60_000
 
-/** Especies del catálogo (ordenadas de más a menos ejemplares). Se cachea 10 minutos. */
+/** Especies del catálogo (ordenadas de más a menos ejemplares). Se cachea 60 minutos. */
 export async function catalogSpecies(now = Date.now()) {
   if (catalogCache && now - catalogCache.at < CATALOG_TTL_MS) return catalogCache.ids
   const rows = await db
@@ -70,6 +71,8 @@ export async function catalogSpecies(now = Date.now()) {
 export function resetCatalogCache() {
   catalogCache = null
 }
+
+registerCacheReset(resetCatalogCache)
 
 export async function capturedSpecies(userId: number): Promise<Map<string, Date>> {
   const rows = await db.select({ ref: adventureEvents.ref, createdAt: adventureEvents.createdAt }).from(adventureEvents)

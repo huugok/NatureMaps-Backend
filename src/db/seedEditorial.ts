@@ -22,6 +22,7 @@
 import { sql } from 'drizzle-orm'
 import { pathToFileURL } from 'node:url'
 import { db } from './index.js'
+import { clearAllCatalogCaches } from '../services/ttlCache.js'
 import { ARTICLE_META } from './editorial/articles.js'
 import { EN } from './editorial/en.js'
 import { ES } from './editorial/es.js'
@@ -102,6 +103,7 @@ export async function seedEditorial(entries: EditorialEntry[] = EDITORIAL_ARTICL
         sources = excluded.sources,
         position = excluded.position`)
   }
+  clearAllCatalogCaches()
   return {
     total: entries.length,
     upserted: entries.length,

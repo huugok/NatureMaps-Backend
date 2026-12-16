@@ -4,6 +4,43 @@ import { db } from '../db/index.js'
 import { routeChain, type RouteShape } from './routeGenerator.js'
 import type { SessionUser } from './auth.js'
 import type { RoutePoint, RouteStop } from '../db/schema.js'
+import { createTtlCache } from './ttlCache.js'
+
+const ROUTE_TTL_MS = 15 * 60_000
+const speciesImagesCache = createTtlCache<{ speciesImageById: Map<number, string>; fallbackPool: string[] }>(60 * 60_000, 1)
+const routeListCache = createTtlCache<{ total: number; routes: ReturnType<typeof routeSummary>[] }>(ROUTE_TTL_MS, 100)
+const routeByIdCache = createTtlCache<ReturnType<typeof routeDetail> | null>(ROUTE_TTL_MS, 200)
+
+function invalidateRouteCaches(id?: number) {
+  routeListCache.clear()
+  if (id !== undefined) routeByIdCache.delete(String(id))
+  else routeByIdCache.clear()
+}
+
+function getSpeciesImageIndex() {
+  return speciesImagesCache.getOrLoad('all', async () => {
+    const speciesResult = await db.execute<{ speciesId: number; imageUrl: string }>(sql`
+      select species_id as "speciesId", image_url as "imageUrl"
+      from species_enrichments
+      where image_url is not null
+      order by species_id,
+        case source when 'WIKIPEDIA' then 0 else 1 end,
+        case language when 'es' then 0 when 'ca' then 1 when 'en' then 2 else 3 end,
+        id
+    `)
+    const speciesImageById = new Map<number, string>()
+    const fallbackPool: string[] = []
+    const seenFallback = new Set<string>()
+    for (const entry of speciesResult.rows) {
+      if (!speciesImageById.has(entry.speciesId)) speciesImageById.set(entry.speciesId, entry.imageUrl)
+      if (!seenFallback.has(entry.imageUrl)) {
+        seenFallback.add(entry.imageUrl)
+        fallbackPool.push(entry.imageUrl)
+      }
+    }
+    return { speciesImageById, fallbackPool }
+  })
+}
 
 // Lectura del catálogo de rutas predefinidas. El listado es ligero (sin la
 // geometría, que puede pesar cientos de KB) y el detalle la trae entera para
@@ -41,16 +78,8 @@ async function resolveRouteImages(rows: RouteRow[]): Promise<Map<number, string 
       .map((stop) => stop.id),
   )]
 
-  const [speciesResult, poiResult] = await Promise.all([
-    db.execute<{ speciesId: number; imageUrl: string }>(sql`
-      select species_id as "speciesId", image_url as "imageUrl"
-      from species_enrichments
-      where image_url is not null
-      order by species_id,
-        case source when 'WIKIPEDIA' then 0 else 1 end,
-        case language when 'es' then 0 when 'ca' then 1 when 'en' then 2 else 3 end,
-        id
-    `),
+  const [{ speciesImageById, fallbackPool }, poiResult] = await Promise.all([
+    getSpeciesImageIndex(),
     poiIds.length > 0
       ? db.execute<{ id: number; imageUrl: string }>(sql`
           select id, image_url as "imageUrl"
@@ -60,17 +89,6 @@ async function resolveRouteImages(rows: RouteRow[]): Promise<Map<number, string 
         `)
       : Promise.resolve({ rows: [] as Array<{ id: number; imageUrl: string }> }),
   ])
-
-  const speciesImageById = new Map<number, string>()
-  const fallbackPool: string[] = []
-  const seenFallback = new Set<string>()
-  for (const entry of speciesResult.rows) {
-    if (!speciesImageById.has(entry.speciesId)) speciesImageById.set(entry.speciesId, entry.imageUrl)
-    if (!seenFallback.has(entry.imageUrl)) {
-      seenFallback.add(entry.imageUrl)
-      fallbackPool.push(entry.imageUrl)
-    }
-  }
 
   const poiImageById = new Map<number, string>()
   for (const entry of poiResult.rows) poiImageById.set(entry.id, entry.imageUrl)
@@ -137,38 +155,47 @@ function isVisibleTo(route: { origin: string; userId: number }, viewer?: Session
   return viewer?.kind === 'user' && (route.userId === viewer.id || viewer.isAdmin)
 }
 
-async function findRouteById(id: number) {
-  const row = (await db.execute<RouteRow>(sql`
-    select id, name, theme, shape, length_category as "lengthCategory",
-      distance_meters as "distanceMeters", duration_seconds as "durationSeconds",
-      start_latitude as "startLatitude", start_longitude as "startLongitude",
-      description, stops, path,
-      jsonb_array_length(stops)::int as "stopsCount",
-      user_id as "userId", origen as origin
-    from routes where id = ${id} limit 1
-  `)).rows[0]
-  if (!row) return null
-  const images = await resolveRouteImages([row])
-  return routeDetail(row, images.get(row.id) ?? null)
+function findRouteById(id: number) {
+  return routeByIdCache.getOrLoad(String(id), async () => {
+    const row = (await db.execute<RouteRow>(sql`
+      select id, name, theme, shape, length_category as "lengthCategory",
+        distance_meters as "distanceMeters", duration_seconds as "durationSeconds",
+        start_latitude as "startLatitude", start_longitude as "startLongitude",
+        description, stops, path,
+        jsonb_array_length(stops)::int as "stopsCount",
+        user_id as "userId", origen as origin
+      from routes where id = ${id} limit 1
+    `)).rows[0]
+    if (!row) return null
+    const images = await resolveRouteImages([row])
+    return routeDetail(row, images.get(row.id) ?? null)
+  })
 }
 
-export async function listRoutes(viewer?: SessionUser | null) {
-  const where = viewer?.kind === 'user' && viewer.isAdmin
-    ? sql``
+export function listRoutes(viewer?: SessionUser | null) {
+  const scopeKey = viewer?.kind === 'user' && viewer.isAdmin
+    ? 'admin'
     : viewer?.kind === 'user'
-      ? sql`where origen <> 'Usuario' or user_id = ${viewer.id}`
-      : sql`where origen <> 'Usuario'`
-  const result = await db.execute<RouteRow>(sql`
-    select id, name, theme, shape, length_category as "lengthCategory",
-      distance_meters as "distanceMeters", duration_seconds as "durationSeconds",
-      start_latitude as "startLatitude", start_longitude as "startLongitude",
-      description, stops, null::jsonb as path,
-      jsonb_array_length(stops)::int as "stopsCount",
-      user_id as "userId", origen as origin
-    from routes ${where} order by distance_meters asc
-  `)
-  const images = await resolveRouteImages(result.rows)
-  return { total: result.rows.length, routes: result.rows.map((row) => routeSummary(row, images.get(row.id) ?? null)) }
+      ? `user:${viewer.id}`
+      : 'anon'
+  return routeListCache.getOrLoad(scopeKey, async () => {
+    const where = viewer?.kind === 'user' && viewer.isAdmin
+      ? sql``
+      : viewer?.kind === 'user'
+        ? sql`where origen <> 'Usuario' or user_id = ${viewer.id}`
+        : sql`where origen <> 'Usuario'`
+    const result = await db.execute<RouteRow>(sql`
+      select id, name, theme, shape, length_category as "lengthCategory",
+        distance_meters as "distanceMeters", duration_seconds as "durationSeconds",
+        start_latitude as "startLatitude", start_longitude as "startLongitude",
+        description, stops, null::jsonb as path,
+        jsonb_array_length(stops)::int as "stopsCount",
+        user_id as "userId", origen as origin
+      from routes ${where} order by distance_meters asc
+    `)
+    const images = await resolveRouteImages(result.rows)
+    return { total: result.rows.length, routes: result.rows.map((row) => routeSummary(row, images.get(row.id) ?? null)) }
+  })
 }
 
 export async function getRoute(id: number, viewer?: SessionUser | null) {
@@ -286,6 +313,7 @@ export async function createRoute(changes: RouteUpdate, user: SessionUser) {
   `)
   const createdId = inserted.rows[0]?.id
   if (!createdId) throw new CatalogError(409, 'Ya existe una ruta con ese nombre')
+  invalidateRouteCaches(createdId)
   return (await findRouteById(createdId))!
 }
 
@@ -322,6 +350,7 @@ export async function updateRoute(id: number, changes: RouteUpdate, user: Sessio
     if (isUniqueViolation(error)) throw new CatalogError(409, 'Ya existe una ruta con ese nombre')
     throw error
   }
+  invalidateRouteCaches(id)
   return (await findRouteById(id))!
 }
 
@@ -329,6 +358,7 @@ export async function updateRoute(id: number, changes: RouteUpdate, user: Sessio
 export async function deleteRoute(id: number, user: SessionUser): Promise<void> {
   await editableRoute(id, user)
   await db.execute(sql`delete from routes where id = ${id}`)
+  invalidateRouteCaches(id)
 }
 
 /** Tramo de acceso desde la ubicación actual hasta el inicio de la ruta.

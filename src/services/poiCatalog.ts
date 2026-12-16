@@ -2,6 +2,11 @@ import { sql } from 'drizzle-orm'
 import type { SQL } from 'drizzle-orm'
 import { db } from '../db/index.js'
 import { getDataSource } from './dataSources.js'
+import { createTtlCache } from './ttlCache.js'
+
+const POI_TTL_MS = 30 * 60_000
+const nearbyPoisCache = createTtlCache<{ sources: Record<string, unknown>, pois: Array<NearbyPoi | NearbyPoiLite> }>(POI_TTL_MS, 300)
+const poiDetailCache = createTtlCache<(PublicPoi & { dataSource: unknown }) | null>(POI_TTL_MS, 500)
 
 // Consultas de POIs (NM-06): puntos de interés histórico-culturales del mapa con
 // su ficha. Por defecto la lista de cercanos viaja con la ficha completa para que
@@ -186,36 +191,42 @@ export async function listNearbyPois(
   latitude: number, longitude: number, radius: number, limit: number, language: string,
   detail: 'lite' | 'full' = 'full',
 ) {
-  const metersPerDegree = 111_320
-  const cosLatitude = Math.max(Math.cos((latitude * Math.PI) / 180), 0.01)
-  const distance = distanceMeters(latitude, longitude)
-  const result = await db.execute<PoiRow & { distance: number }>(sql`
-    select ${SELECT_FIELDS}, round(${distance}::numeric)::int as distance
-    from pois p ${profileJoin(language)}
-    where p.latitude between ${latitude - radius / metersPerDegree} and ${latitude + radius / metersPerDegree}
-      and p.longitude between ${longitude - radius / (metersPerDegree * cosLatitude)} and ${longitude + radius / (metersPerDegree * cosLatitude)}
-      and ${distance} <= ${radius}::double precision
-    order by ${distance} asc
-    limit ${limit}
-  `)
-  const sources = await sourcesFor(result.rows.map((row) => row.source))
-  const pois = detail === 'lite'
-    ? result.rows.map(litePoi)
-    : result.rows.map((row) => ({ ...publicPoi(row), distance: row.distance }))
+  const key = `${latitude.toFixed(4)}:${longitude.toFixed(4)}:${radius}:${limit}:${language}:${detail}`
+  const hit = await nearbyPoisCache.getOrLoad(key, async () => {
+    const metersPerDegree = 111_320
+    const cosLatitude = Math.max(Math.cos((latitude * Math.PI) / 180), 0.01)
+    const distance = distanceMeters(latitude, longitude)
+    const result = await db.execute<PoiRow & { distance: number }>(sql`
+      select ${SELECT_FIELDS}, round(${distance}::numeric)::int as distance
+      from pois p ${profileJoin(language)}
+      where p.latitude between ${latitude - radius / metersPerDegree} and ${latitude + radius / metersPerDegree}
+        and p.longitude between ${longitude - radius / (metersPerDegree * cosLatitude)} and ${longitude + radius / (metersPerDegree * cosLatitude)}
+        and ${distance} <= ${radius}::double precision
+      order by ${distance} asc
+      limit ${limit}
+    `)
+    const sources = await sourcesFor(result.rows.map((row) => row.source))
+    const pois = detail === 'lite'
+      ? result.rows.map(litePoi)
+      : result.rows.map((row) => ({ ...publicPoi(row), distance: row.distance }))
+    return { sources, pois }
+  })
   return {
     center: { latitude, longitude },
     radius,
-    returned: pois.length,
+    returned: hit.pois.length,
     limit,
     language,
-    sources,
-    pois,
+    sources: hit.sources,
+    pois: hit.pois,
   }
 }
 
-export async function getPoi(id: number, language: string) {
-  const row = (await selectPois(language, sql`p.id = ${id}`, 1)).rows[0]
-  if (!row) return null
-  const dataSource = await getDataSource(row.source)
-  return { ...publicPoi(row), dataSource }
+export function getPoi(id: number, language: string) {
+  return poiDetailCache.getOrLoad(`${id}:${language}`, async () => {
+    const row = (await selectPois(language, sql`p.id = ${id}`, 1)).rows[0]
+    if (!row) return null
+    const dataSource = await getDataSource(row.source)
+    return { ...publicPoi(row), dataSource }
+  })
 }

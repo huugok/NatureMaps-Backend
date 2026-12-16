@@ -2,6 +2,7 @@ import { eq, sql } from 'drizzle-orm'
 import { db } from '../db/index.js'
 import { poiProfiles, pois } from '../db/schema.js'
 import { commonsImage, wikipediaArticle, wikipediaLanglinks } from './wikimedia.js'
+import { clearAllCatalogCaches } from './ttlCache.js'
 
 // Contenido de la ficha del POI (NM-06): descripción por idioma e imagen con
 // créditos. Los títulos de Wikipedia se eligen a mano en CURATED_POIS y se
@@ -396,5 +397,6 @@ export async function seedPoiProfiles(curated: CuratedPoi[] = CURATED_POIS): Pro
       summary.failed.push(entry.sourceName)
     }
   }
+  clearAllCatalogCaches()
   return summary
 }

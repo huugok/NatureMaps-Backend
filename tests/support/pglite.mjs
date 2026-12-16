@@ -51,7 +51,17 @@ function toDirectoryUrl(rootDir) {
  * el snapshot ya trae el esquema y los datos reales. Es lo que usa el arranque
  * local sin red; los tests siguen llamando a la función sin opciones.
  */
+async function clearCatalogCaches() {
+  try {
+    const mod = await import('../../src/services/ttlCache.ts')
+    mod.clearAllCatalogCaches?.()
+  } catch {
+    // En scripts ejecutados sin tsx no hay cachés TS cargadas.
+  }
+}
+
 export async function startFixtureDatabase(rootDir = DEFAULT_ROOT, options = {}) {
+  await clearCatalogCaches()
   const { snapshot } = options
   const base = toDirectoryUrl(rootDir)
   const pg = snapshot ? new PGlite({ loadDataDir: snapshot }) : new PGlite()
@@ -90,6 +100,20 @@ export async function startFixtureDatabase(rootDir = DEFAULT_ROOT, options = {})
     return wireResult(await client.query(query.query, query.params), query.query)
   }
 
+  const rawExec = pg.exec.bind(pg)
+  const rawQuery = pg.query.bind(pg)
+  const isMutationSql = (sqlText) => /^\s*(insert|update|delete|truncate|alter|drop)\b/i.test(sqlText)
+  pg.exec = async (sqlText, ...rest) => {
+    const out = await rawExec(sqlText, ...rest)
+    if (typeof sqlText === 'string' && isMutationSql(sqlText)) await clearCatalogCaches()
+    return out
+  }
+  pg.query = async (sqlText, ...rest) => {
+    const out = await rawQuery(sqlText, ...rest)
+    if (typeof sqlText === 'string' && isMutationSql(sqlText)) await clearCatalogCaches()
+    return out
+  }
+
   process.env.DATABASE_URL = 'postgresql://test:test@ep-test.eu-central-1.aws.neon.tech/test'
   neonConfig.fetchFunction = async (_url, init) => {
     const body = JSON.parse(init.body)
@@ -102,7 +126,7 @@ export async function startFixtureDatabase(rootDir = DEFAULT_ROOT, options = {})
         })
         return Response.json({ results })
       }
-      return Response.json(await execute(pg, body))
+      return Response.json(wireResult(await rawQuery(body.query, body.params), body.query))
     } catch (error) {
       return Response.json({ message: 'Fixture database error', code: error.code }, { status: 400 })
     }
@@ -111,6 +135,7 @@ export async function startFixtureDatabase(rootDir = DEFAULT_ROOT, options = {})
   return {
     pg,
     restore() {
+      void clearCatalogCaches()
       neonConfig.fetchFunction = originalNeonFetch
       if (originalDatabaseUrl === undefined) delete process.env.DATABASE_URL
       else process.env.DATABASE_URL = originalDatabaseUrl

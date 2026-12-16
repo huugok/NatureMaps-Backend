@@ -6,6 +6,14 @@ import { articlesForGroups } from './editorialCatalog.js'
 import { distanceToGeometry, parseAreaGeometry } from './geometry.js'
 import type { AreaGeometry } from './geometry.js'
 import { groupTitle } from './valenciaGreenAreas.js'
+import { createTtlCache } from './ttlCache.js'
+
+const GREEN_AREA_TTL_MS = 60 * 60_000
+const listAreasCache = createTtlCache<{ returned: number, sources: unknown[], areas: Array<PublicGreenArea & { hasArticle: boolean }> }>(GREEN_AREA_TTL_MS, 40)
+const areaAtCache = createTtlCache<{ relation: 'inside' | 'near' | null, distance: number | null, area: PublicGreenArea | null }>(30 * 60_000, 400)
+const groupDetailCache = createTtlCache<Awaited<ReturnType<typeof loadGreenAreaGroup>>>(30 * 60_000, 200)
+const areaByIdCache = createTtlCache<string | null>(GREEN_AREA_TTL_MS, 500)
+const speciesAreasCache = createTtlCache<Array<{ groupSlug: string, id: number, name: string, plants: number, hasArticle: boolean }>>(30 * 60_000, 500)
 
 // Consultas de zonas verdes (NM-08): la capa del mapa (contornos), la zona que
 // contiene un punto (enlace desde la ficha de un POI) y la ficha de una zona
@@ -68,34 +76,39 @@ export interface AreaBounds { south: number, west: number, north: number, east: 
  * Zonas de la capa del mapa. Por defecto solo parques y jardines (`featured`);
  * `all` incluye también el verde viario. `bounds` recorta a la vista del mapa.
  */
-export async function listGreenAreas(all: boolean, withGeometry: boolean, bounds: AreaBounds | null) {
-  const conditions: SQL[] = [all ? sql`true` : sql`g.featured`]
-  if (bounds) {
-    conditions.push(sql`g.max_latitude >= ${bounds.south}::double precision and g.min_latitude <= ${bounds.north}::double precision
-      and g.max_longitude >= ${bounds.west}::double precision and g.min_longitude <= ${bounds.east}::double precision`)
-  }
-  const [result, withArticles, dataSources] = await Promise.all([
-    db.execute<AreaRow>(sql`
-      select ${FIELDS} ${withGeometry ? sql`, g.geometry` : sql``},
-        (select count(*)::int from plant_locations p where p.green_area_id = g.id) as plants
-      from green_areas g where ${sql.join(conditions, sql` and `)}
-      order by g.area_m2 desc nulls last, g.id
-    `),
-    db.execute<{ group: string }>(sql`
-      select distinct green_area_group as "group" from editorial_articles where green_area_group is not null
-    `),
-    db.execute<{ source: string }>(sql`select distinct source from green_areas`),
-  ])
-  const groupsWithArticle = new Set(withArticles.rows.map((row) => row.group))
-  const sources = await Promise.all(dataSources.rows.map((row) => getDataSource(row.source)))
-  return {
-    returned: result.rows.length,
-    sources: sources.filter((source) => source !== null),
-    areas: result.rows.map((row) => ({
-      ...publicArea(row, withGeometry),
-      hasArticle: groupsWithArticle.has(row.groupSlug),
-    })),
-  }
+export function listGreenAreas(all: boolean, withGeometry: boolean, bounds: AreaBounds | null) {
+  const boundsKey = bounds
+    ? `${bounds.south.toFixed(3)},${bounds.west.toFixed(3)},${bounds.north.toFixed(3)},${bounds.east.toFixed(3)}`
+    : 'all'
+  return listAreasCache.getOrLoad(`${all ? '1' : '0'}:${withGeometry ? '1' : '0'}:${boundsKey}`, async () => {
+    const conditions: SQL[] = [all ? sql`true` : sql`g.featured`]
+    if (bounds) {
+      conditions.push(sql`g.max_latitude >= ${bounds.south}::double precision and g.min_latitude <= ${bounds.north}::double precision
+        and g.max_longitude >= ${bounds.west}::double precision and g.min_longitude <= ${bounds.east}::double precision`)
+    }
+    const [result, withArticles, dataSources] = await Promise.all([
+      db.execute<AreaRow>(sql`
+        select ${FIELDS} ${withGeometry ? sql`, g.geometry` : sql``},
+          (select count(*)::int from plant_locations p where p.green_area_id = g.id) as plants
+        from green_areas g where ${sql.join(conditions, sql` and `)}
+        order by g.area_m2 desc nulls last, g.id
+      `),
+      db.execute<{ group: string }>(sql`
+        select distinct green_area_group as "group" from editorial_articles where green_area_group is not null
+      `),
+      db.execute<{ source: string }>(sql`select distinct source from green_areas`),
+    ])
+    const groupsWithArticle = new Set(withArticles.rows.map((row) => row.group))
+    const sources = await Promise.all(dataSources.rows.map((row) => getDataSource(row.source)))
+    return {
+      returned: result.rows.length,
+      sources: sources.filter((source) => source !== null),
+      areas: result.rows.map((row) => ({
+        ...publicArea(row, withGeometry),
+        hasArticle: groupsWithArticle.has(row.groupSlug),
+      })),
+    }
+  })
 }
 
 /**
@@ -104,35 +117,37 @@ export async function listGreenAreas(all: boolean, withGeometry: boolean, bounds
  * (PA 3012): se resuelve por coordenadas, sin relación guardada.
  */
 export async function greenAreaAt(latitude: number, longitude: number, radius: number) {
-  const metersPerDegree = 111_320
-  const cosLatitude = Math.max(Math.cos((latitude * Math.PI) / 180), 0.01)
-  const dLat = radius / metersPerDegree
-  const dLon = radius / (metersPerDegree * cosLatitude)
-  const result = await db.execute<AreaRow>(sql`
-    select ${FIELDS}, g.geometry from green_areas g
-    where g.max_latitude >= ${latitude - dLat}::double precision and g.min_latitude <= ${latitude + dLat}::double precision
-      and g.max_longitude >= ${longitude - dLon}::double precision and g.min_longitude <= ${longitude + dLon}::double precision
-  `)
-  let best: { row: AreaRow, distance: number } | null = null
-  for (const row of result.rows) {
-    const geometry = geometryOf(row)
-    if (!geometry) continue
-    const distance = distanceToGeometry(longitude, latitude, geometry)
-    // Fuera de una zona solo se ofrecen parques y jardines, no una isleta vecina.
-    if (distance > radius || (distance > 0 && !(row.featured === true || (row.featured as unknown) === 't'))) continue
-    const better = best === null
-      || distance < best.distance
-      || (distance === best.distance && Number(row.areaM2 ?? Infinity) < Number(best.row.areaM2 ?? Infinity))
-    if (better) best = { row, distance }
-  }
-  if (!best) return { point: { latitude, longitude }, radius, relation: null, distance: null, area: null }
-  return {
-    point: { latitude, longitude },
-    radius,
-    relation: best.distance === 0 ? 'inside' as const : 'near' as const,
-    distance: Math.round(best.distance),
-    area: publicArea(best.row, false),
-  }
+  const key = `${latitude.toFixed(4)}:${longitude.toFixed(4)}:${radius}`
+  const hit = await areaAtCache.getOrLoad(key, async () => {
+    const metersPerDegree = 111_320
+    const cosLatitude = Math.max(Math.cos((latitude * Math.PI) / 180), 0.01)
+    const dLat = radius / metersPerDegree
+    const dLon = radius / (metersPerDegree * cosLatitude)
+    const result = await db.execute<AreaRow>(sql`
+      select ${FIELDS}, g.geometry from green_areas g
+      where g.max_latitude >= ${latitude - dLat}::double precision and g.min_latitude <= ${latitude + dLat}::double precision
+        and g.max_longitude >= ${longitude - dLon}::double precision and g.min_longitude <= ${longitude + dLon}::double precision
+    `)
+    let best: { row: AreaRow, distance: number } | null = null
+    for (const row of result.rows) {
+      const geometry = geometryOf(row)
+      if (!geometry) continue
+      const distance = distanceToGeometry(longitude, latitude, geometry)
+      // Fuera de una zona solo se ofrecen parques y jardines, no una isleta vecina.
+      if (distance > radius || (distance > 0 && !(row.featured === true || (row.featured as unknown) === 't'))) continue
+      const better = best === null
+        || distance < best.distance
+        || (distance === best.distance && Number(row.areaM2 ?? Infinity) < Number(best.row.areaM2 ?? Infinity))
+      if (better) best = { row, distance }
+    }
+    if (!best) return { relation: null, distance: null, area: null }
+    return {
+      relation: best.distance === 0 ? 'inside' as const : 'near' as const,
+      distance: Math.round(best.distance),
+      area: publicArea(best.row, false),
+    }
+  })
+  return { point: { latitude, longitude }, radius, ...hit }
 }
 
 async function topSpecies(areaIds: number[], language: string, limit: number) {
@@ -173,8 +188,7 @@ async function poisInside(rows: AreaRow[]) {
     }))
 }
 
-/** Ficha de una zona verde: todos los polígonos de su grupo, flora, POIs y artículos. */
-export async function getGreenAreaGroup(groupSlug: string, language: string, selectedId: number | null = null) {
+async function loadGreenAreaGroup(groupSlug: string, language: string) {
   const result = await db.execute<AreaRow>(sql`
     select ${FIELDS}, g.geometry from green_areas g where g.group_slug = ${groupSlug} order by g.name, g.id
   `)
@@ -197,7 +211,6 @@ export async function getGreenAreaGroup(groupSlug: string, language: string, sel
   return {
     groupSlug,
     name: groupTitle(groupSlug, rows[0]!.name),
-    selectedId,
     typology: rows[0]!.typology,
     neighborhoods: [...new Set(rows.map((row) => row.neighborhood).filter((value) => value !== null))],
     areaM2: totalArea > 0 ? Math.round(totalArea) : null,
@@ -215,36 +228,47 @@ export async function getGreenAreaGroup(groupSlug: string, language: string, sel
   }
 }
 
+/** Ficha de una zona verde: todos los polígonos de su grupo, flora, POIs y artículos. */
+export async function getGreenAreaGroup(groupSlug: string, language: string, selectedId: number | null = null) {
+  const detail = await groupDetailCache.getOrLoad(`${groupSlug}:${language}`, () => loadGreenAreaGroup(groupSlug, language))
+  return detail ? { ...detail, selectedId } : null
+}
+
 export async function getGreenArea(id: number, language: string) {
-  const row = (await db.execute<{ groupSlug: string }>(sql`
-    select group_slug as "groupSlug" from green_areas where id = ${id}
-  `)).rows[0]
-  if (!row) return null
-  return getGreenAreaGroup(row.groupSlug, language, id)
+  const groupSlug = await areaByIdCache.getOrLoad(String(id), async () => {
+    const row = (await db.execute<{ groupSlug: string }>(sql`
+      select group_slug as "groupSlug" from green_areas where id = ${id}
+    `)).rows[0]
+    return row?.groupSlug ?? null
+  })
+  if (!groupSlug) return null
+  return getGreenAreaGroup(groupSlug, language, id)
 }
 
 /** Parques y jardines donde hay ejemplares de una especie, por número de ejemplares (PA 3013). */
-export async function greenAreasForSpecies(speciesId: number, limit = 5) {
-  const result = await db.execute<{ groupSlug: string, id: number, name: string, plants: number }>(sql`
-    select g.group_slug as "groupSlug", min(g.id)::int as id, min(g.name) as name, count(*)::int as plants
-    from plant_locations p join green_areas g on g.id = p.green_area_id
-    where p.species_id = ${speciesId} and g.featured
-    group by g.group_slug
-    order by plants desc, g.group_slug
-    limit ${limit}
-  `)
-  if (result.rows.length === 0) return []
-  const groups = result.rows.map((row) => row.groupSlug)
-  const list = sql`array[${sql.join(groups.map((group) => sql`${group}::text`), sql`, `)}]`
-  const withArticles = await db.execute<{ group: string }>(sql`
-    select distinct green_area_group as "group" from editorial_articles where green_area_group = any(${list})
-  `)
-  const hasArticle = new Set(withArticles.rows.map((row) => row.group))
-  return result.rows.map((row) => ({
-    groupSlug: row.groupSlug,
-    id: Number(row.id),
-    name: groupTitle(row.groupSlug, row.name),
-    plants: Number(row.plants),
-    hasArticle: hasArticle.has(row.groupSlug),
-  }))
+export function greenAreasForSpecies(speciesId: number, limit = 5) {
+  return speciesAreasCache.getOrLoad(`${speciesId}:${limit}`, async () => {
+    const result = await db.execute<{ groupSlug: string, id: number, name: string, plants: number }>(sql`
+      select g.group_slug as "groupSlug", min(g.id)::int as id, min(g.name) as name, count(*)::int as plants
+      from plant_locations p join green_areas g on g.id = p.green_area_id
+      where p.species_id = ${speciesId} and g.featured
+      group by g.group_slug
+      order by plants desc, g.group_slug
+      limit ${limit}
+    `)
+    if (result.rows.length === 0) return []
+    const groups = result.rows.map((row) => row.groupSlug)
+    const list = sql`array[${sql.join(groups.map((group) => sql`${group}::text`), sql`, `)}]`
+    const withArticles = await db.execute<{ group: string }>(sql`
+      select distinct green_area_group as "group" from editorial_articles where green_area_group = any(${list})
+    `)
+    const hasArticle = new Set(withArticles.rows.map((row) => row.group))
+    return result.rows.map((row) => ({
+      groupSlug: row.groupSlug,
+      id: Number(row.id),
+      name: groupTitle(row.groupSlug, row.name),
+      plants: Number(row.plants),
+      hasArticle: hasArticle.has(row.groupSlug),
+    }))
+  })
 }

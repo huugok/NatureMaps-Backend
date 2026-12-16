@@ -2,6 +2,7 @@ import type { Request, Response } from 'express'
 import { CatalogError } from '../services/catalogError.js'
 import { getSpeciesDetail, listSpecies } from '../services/speciesCatalog.js'
 import { lookupSpeciesSheet } from '../services/speciesLookup.js'
+import { clearAllCatalogCaches } from '../services/ttlCache.js'
 import { enrichCatalogSpecies } from '../services/wikipediaImport.js'
 
 function number(value: unknown, fallback: number, min: number, max: number) {
@@ -22,8 +23,10 @@ export async function enrichSpeciesFromTrees(req: Request, res: Response) {
     if (language !== undefined && language !== 'es' && language !== 'en') {
       throw new CatalogError(400, 'lang debe ser es o en')
     }
-    res.json(await enrichCatalogSpecies(number(req.query.limit, 20, 1, 200),
-      number(req.query.afterId, 0, 0, 2_147_483_647), language))
+    const result = await enrichCatalogSpecies(number(req.query.limit, 20, 1, 200),
+      number(req.query.afterId, 0, 0, 2_147_483_647), language)
+    clearAllCatalogCaches()
+    res.json(result)
   } catch (error) { errorResponse(res, error) }
 }
 

@@ -5,6 +5,7 @@ import { getGreenArea, getGreenAreaGroup, greenAreaAt, listGreenAreas } from '..
 import type { AreaBounds } from '../services/greenAreaCatalog.js'
 import { importValenciaGreenAreas } from '../services/greenAreaImport.js'
 import { listGroupPlants } from '../services/treeCatalog.js'
+import { clearAllCatalogCaches } from '../services/ttlCache.js'
 
 // Zonas verdes (NM-08): capa del mapa, zona de un punto y ficha de zona.
 
@@ -82,6 +83,8 @@ export async function greenAreaDetail(req: Request, res: Response) {
 
 export async function importGreenAreas(_req: Request, res: Response) {
   try {
-    res.json(await importValenciaGreenAreas())
+    const result = await importValenciaGreenAreas()
+    clearAllCatalogCaches()
+    res.json(result)
   } catch (error) { sendError(res, error) }
 }

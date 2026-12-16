@@ -29,6 +29,15 @@ app.use(cors((req, callback) => {
   const origin = req.headers.origin
   callback(null, origin && allowedOrigins.has(origin) ? { origin, credentials: true } : { origin: '*' })
 }))
+// Cabeceras HTTP de caché para catálogos públicos de solo lectura: permite que
+// Vercel Edge CDN (s-maxage) y el navegador (max-age) sirvan respuestas sin
+// volver a consultar Neon. Las rutas de usuario/sesión no llevan esta cabecera.
+const PUBLIC_CATALOG_CACHE = 'public, max-age=300, s-maxage=3600, stale-while-revalidate=86400'
+function cachePublicCatalog(req: express.Request, res: express.Response, next: express.NextFunction) {
+  if (req.method === 'GET') res.setHeader('Cache-Control', PUBLIC_CATALOG_CACHE)
+  next()
+}
+
 app.use(express.json())
 app.use('/auth', authRouter)
 app.use('/classes', classesRouter)
@@ -36,14 +45,14 @@ app.use('/me', meRouter)
 app.use('/aventura', adventureRouter)
 app.use('/educativo', educativoRouter)
 app.use('/plants', plantsRouter)
-app.use('/trees', treesRouter)
-app.use('/species', speciesRouter)
-app.use('/sources', sourcesRouter)
-app.use('/pois', poisRouter)
+app.use('/trees', cachePublicCatalog, treesRouter)
+app.use('/species', cachePublicCatalog, speciesRouter)
+app.use('/sources', cachePublicCatalog, sourcesRouter)
+app.use('/pois', cachePublicCatalog, poisRouter)
 app.use('/routes', routesRouter)
-app.use('/sponsors', sponsorsRouter)
-app.use('/green-areas', greenAreasRouter)
-app.use('/editorial', editorialRouter)
+app.use('/sponsors', cachePublicCatalog, sponsorsRouter)
+app.use('/green-areas', cachePublicCatalog, greenAreasRouter)
+app.use('/editorial', cachePublicCatalog, editorialRouter)
 
 // Página de prueba para identificar plantas desde el navegador.
 app.get('/probar', (_req, res) => {
