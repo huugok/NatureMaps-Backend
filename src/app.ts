@@ -13,6 +13,7 @@ import { authRouter } from './routes/auth.js'
 import { classesRouter } from './routes/classes.js'
 import { meRouter } from './routes/me.js'
 import { adventureRouter } from './routes/adventure.js'
+import { educativoRouter } from './routes/educativo.js'
 
 export const app = express()
 
@@ -33,6 +34,7 @@ app.use('/auth', authRouter)
 app.use('/classes', classesRouter)
 app.use('/me', meRouter)
 app.use('/aventura', adventureRouter)
+app.use('/educativo', educativoRouter)
 app.use('/plants', plantsRouter)
 app.use('/trees', treesRouter)
 app.use('/species', speciesRouter)
