@@ -191,6 +191,21 @@ test('login, registro y acceso de alumnos', async (t) => {
       assert.equal(other.headers.get('access-control-allow-credentials'), null)
     })
 
+    await t.test('cuenta demo: crea sesión solo con el nombre (personal o profesor)', async () => {
+      assert.equal((await request('/auth/demo', { method: 'POST', body: { name: '   ' } })).status, 400)
+      const demo = await request('/auth/demo', { method: 'POST', body: { name: 'Marta Demo' } })
+      assert.equal(demo.status, 201)
+      assert.equal(demo.body.user.name, 'Marta Demo')
+      assert.equal(demo.body.user.role, 'usuario')
+      const me = await request('/auth/me', { cookie: demo.cookie })
+      assert.equal(me.status, 200)
+      assert.equal(me.body.user.name, 'Marta Demo')
+
+      const teacherDemo = await request('/auth/demo', { method: 'POST', body: { name: 'Profe Invitado', isTeacher: true } })
+      assert.equal(teacherDemo.status, 201)
+      assert.equal(teacherDemo.body.user.role, 'profesor')
+    })
+
     await t.test('el límite de intentos frena pruebas masivas', async () => {
       let last
       for (let i = 0; i < 25; i++) last = await request('/auth/login', { method: 'POST', body: { email: 'x@y.es', password: 'zzzzzzzz' } })
