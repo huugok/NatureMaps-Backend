@@ -34,6 +34,15 @@ export const loginStudent = handle(async (req: Request, res: Response) => {
   } catch (error) { sendError(res, error) }
 })
 
+/** POST /auth/demo — cuenta demo rápida solo con nombre. */
+export const loginDemo = handle(async (req: Request, res: Response) => {
+  try {
+    const user = await auth.demoLogin(body(req))
+    setSessionCookie(res, user)
+    res.status(201).json({ user })
+  } catch (error) { sendError(res, error) }
+})
+
 /** GET /auth/me — usuario de la sesión actual (lo deja requireAuth). */
 export function currentUser(_req: Request, res: Response) {
   res.json({ user: res.locals.user as auth.SessionUser })

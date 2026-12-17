@@ -1,5 +1,5 @@
 import { Router } from 'express'
-import { currentUser, loginAccount, loginStudent, logout, registerAccount, updateCurrentUser } from '../controllers/authController.js'
+import { currentUser, loginAccount, loginDemo, loginStudent, logout, registerAccount, updateCurrentUser } from '../controllers/authController.js'
 import { requireAuth } from '../middlewares/auth.js'
 import { rateLimit } from '../middlewares/rateLimit.js'
 
@@ -11,6 +11,7 @@ export const authRouter = Router()
 authRouter.post('/registro', rateLimit({ max: 10, windowMs: 60_000 }), registerAccount)
 authRouter.post('/login', rateLimit({ max: 20, windowMs: 60_000 }), loginAccount)
 authRouter.post('/alumno', rateLimit({ max: 60, windowMs: 60_000 }), loginStudent)
+authRouter.post('/demo', rateLimit({ max: 20, windowMs: 60_000 }), loginDemo)
 authRouter.post('/logout', logout)
 authRouter.get('/me', requireAuth, currentUser)
 authRouter.patch('/me', requireAuth, rateLimit({ max: 60, windowMs: 60_000 }), updateCurrentUser)

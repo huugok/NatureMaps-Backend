@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto'
 import { and, asc, count, eq, sql } from 'drizzle-orm'
 import { db } from '../db/index.js'
 import { classes, classStudents, routes, users } from '../db/schema.js'
@@ -119,6 +120,18 @@ export async function login(body: Record<string, unknown>): Promise<AccountView>
   const valid = await verifyPassword(secret, row?.passwordHash ?? null)
   if (!row || !valid) throw new CatalogError(401, 'Correo o contraseña incorrectos')
   return accountView(row)
+}
+
+/** Cuenta demo instantánea: solo requiere un nombre, sin correo ni contraseña. */
+export async function demoLogin(body: Record<string, unknown>): Promise<AccountView> {
+  const name = field(body.name, 'el nombre', 80)
+  const isTeacher = body.isTeacher === true
+  const address = `demo-${randomUUID()}@demo.naturemaps.local`
+  const [created] = await db.insert(users)
+    .values({ name, email: address, passwordHash: null, isTeacher, termsAcceptedAt: new Date(), termsVersion: TERMS_VERSION })
+    .returning({ id: users.id, name: users.name, email: users.email, isTeacher: users.isTeacher, isAdmin: users.isAdmin, mode: users.mode })
+  if (!created) throw new CatalogError(500, 'No se pudo crear la cuenta demo')
+  return accountView(created)
 }
 
 export async function studentLogin(body: Record<string, unknown>): Promise<StudentView> {
